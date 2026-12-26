@@ -32,6 +32,14 @@ class SynthesizeRequest(BaseModel):
     target_lang: str
     speakers: list[dict]
     segments: list[dict]
+    max_speedup_ratio: Optional[float] = None
+    ducking_db: Optional[float] = None
+
+
+class RegenerateSegmentRequest(BaseModel):
+    job_id: str
+    speakers: list[dict]
+    segment: dict
 
 
 @app.get("/health")
@@ -77,7 +85,9 @@ def synthesize(req: SynthesizeRequest):
     job_dir = Path(settings.media_dir) / req.job_id
     try:
         original_video = job_dir / "original.mp4"
-        accompaniment_wav = job_dir / "separated" / settings.demucs_model / "audio" / "no_vocals.wav"
+        accompaniment_wav = (
+            job_dir / "separated" / settings.demucs_model / "audio" / "no_vocals.wav"
+        )
 
         if not original_video.exists() or not accompaniment_wav.exists():
             raise FileNotFoundError("Missing analyzed media artifacts for synthesis.")
@@ -87,17 +97,41 @@ def synthesize(req: SynthesizeRequest):
             speakers=req.speakers,
             segments=req.segments,
         )
-        dubbed_video, srt_path, updated_segments = time_stretch_and_mix(
+        dubbed_video, mixed_wav, srt_path, updated_segments = time_stretch_and_mix(
             job_dir=job_dir,
             original_video=original_video,
             accompaniment_wav=accompaniment_wav,
             segments=req.segments,
+            max_speedup_ratio=req.max_speedup_ratio,
+            ducking_db=req.ducking_db,
         )
         return {
             "dubbed_video_rel": dubbed_video.name,
+            "audio_wav_rel": mixed_wav.name,
             "subtitle_srt_rel": srt_path.name,
             "segments": updated_segments,
         }
     except Exception as exc:
         logging.exception("Synthesize pipeline failed for job %s", req.job_id)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/regenerate_segment")
+def regenerate_segment(req: RegenerateSegmentRequest):
+    job_dir = Path(settings.media_dir) / req.job_id
+    try:
+        paths = synthesize_segments_with_neutts(
+            job_dir=job_dir,
+            speakers=req.speakers,
+            segments=[req.segment],
+        )
+        if not paths:
+            raise ValueError("Empty text; no audio generated.")
+        rel_path = paths[0].relative_to(job_dir).as_posix()
+        return {
+            "segment_id": req.segment["id"],
+            "audio_rel": rel_path,
+        }
+    except Exception as exc:
+        logging.exception("Segment regeneration failed for job %s", req.job_id)
         raise HTTPException(status_code=500, detail=str(exc)) from exc

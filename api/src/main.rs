@@ -40,7 +40,12 @@ async fn main() -> anyhow::Result<()> {
             "/api/jobs/:id",
             get(routes::get_job).delete(routes::delete_job),
         )
+        .route("/api/jobs/:id/events", get(routes::job_events))
         .route("/api/jobs/:id/segments", patch(routes::update_segments))
+        .route(
+            "/api/jobs/:id/segments/:seg_id/regenerate",
+            post(routes::regenerate_segment),
+        )
         .route("/api/jobs/:id/render", post(routes::trigger_render))
         .route("/api/jobs/:id/media/*path", get(routes::serve_media))
         // Allow large video uploads (up to 2 GB)

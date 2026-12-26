@@ -1,17 +1,24 @@
+use std::convert::Infallible;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, State};
 use axum::http::{header, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
+use futures_util::stream::{self, Stream};
+use futures_util::StreamExt;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
+use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 use crate::models::{
-    DubbingJob, JobStatus, UpdateSegmentsRequest, WorkerAnalyzeRequest, WorkerSynthesizeRequest,
+    DubbingJob, JobStatus, UpdateSegmentsRequest, WorkerAnalyzeRequest,
+    WorkerRegenerateSegmentRequest, WorkerRegenerateSegmentResponse, WorkerSynthesizeRequest,
 };
 use crate::worker_client::{run_analyze_pipeline, run_synthesize_pipeline, AppState};
 
@@ -36,6 +43,8 @@ pub async fn create_job(
     let mut target_lang = "fr".to_string();
     let mut translation_provider = state.config.default_translation_provider.clone();
     let mut auto_render = false;
+    let mut max_speedup_ratio: Option<f64> = None;
+    let mut ducking_db: Option<f64> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -71,6 +80,16 @@ pub async fn create_job(
             "auto_render" => {
                 let val = field.text().await.unwrap_or_default().trim().to_lowercase();
                 auto_render = val == "true" || val == "1";
+            }
+            "max_speedup_ratio" => {
+                if let Ok(v) = field.text().await.unwrap_or_default().trim().parse::<f64>() {
+                    max_speedup_ratio = Some(v.clamp(1.0, 2.0));
+                }
+            }
+            "ducking_db" => {
+                if let Ok(v) = field.text().await.unwrap_or_default().trim().parse::<f64>() {
+                    ducking_db = Some(v.clamp(-24.0, 0.0));
+                }
             }
             "video" => {
                 let file_name = field
@@ -154,7 +173,10 @@ pub async fn create_job(
         segments: Vec::new(),
         original_video_url: None,
         dubbed_video_url: None,
+        audio_wav_url: None,
         subtitle_srt_url: None,
+        max_speedup_ratio,
+        ducking_db,
         error: None,
         created_at: now,
         updated_at: now,
@@ -261,6 +283,8 @@ pub async fn trigger_render(
         target_lang: job.target_lang.clone(),
         speakers: job.speakers.clone(),
         segments: job.segments.clone(),
+        max_speedup_ratio: job.max_speedup_ratio,
+        ducking_db: job.ducking_db,
     };
 
     let state_clone = state.clone();
@@ -270,6 +294,99 @@ pub async fn trigger_render(
     });
 
     Ok((StatusCode::ACCEPTED, Json(serde_json::json!({ "status": "rendering_started" }))))
+}
+
+pub async fn regenerate_segment(
+    State(state): State<AppState>,
+    Path((job_id, seg_id)): Path<(String, usize)>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let job = {
+        let jobs = state.jobs.read().await;
+        jobs.get(&job_id)
+            .cloned()
+            .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?
+    };
+
+    let segment = job
+        .segments
+        .iter()
+        .find(|s| s.id == seg_id)
+        .cloned()
+        .ok_or((StatusCode::NOT_FOUND, "Segment introuvable".to_string()))?;
+
+    let req = WorkerRegenerateSegmentRequest {
+        job_id: job_id.clone(),
+        speakers: job.speakers.clone(),
+        segment,
+    };
+
+    let url = format!("{}/regenerate_segment", state.config.worker_url);
+    let resp = state
+        .http
+        .post(&url)
+        .json(&req)
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Worker inaccessible: {}", e)))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, body));
+    }
+
+    let data = resp
+        .json::<WorkerRegenerateSegmentResponse>()
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(serde_json::json!({
+        "segment_id": data.segment_id,
+        "audio_url": format!("/api/jobs/{}/media/{}", job_id, data.audio_rel),
+    })))
+}
+
+pub async fn job_events(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, (StatusCode, String)> {
+    let initial = {
+        let jobs = state.jobs.read().await;
+        jobs.get(&job_id)
+            .cloned()
+            .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?
+    };
+
+    let rx = state.events_tx.subscribe();
+    let initial_stream = stream::once(async move {
+        let evt = Event::default()
+            .event("job_update")
+            .json_data(&initial)
+            .unwrap_or_else(|_| Event::default().data("{}"));
+        Ok::<Event, Infallible>(evt)
+    });
+
+    let updates_stream = BroadcastStream::new(rx).filter_map(move |msg| {
+        let target_id = job_id.clone();
+        async move {
+            match msg {
+                Ok(job) if job.id == target_id => {
+                    let evt = Event::default()
+                        .event("job_update")
+                        .json_data(&job)
+                        .ok()?;
+                    Some(Ok::<Event, Infallible>(evt))
+                }
+                _ => None,
+            }
+        }
+    });
+
+    let combined = initial_stream.chain(updates_stream);
+    Ok(Sse::new(combined).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keep-alive"),
+    ))
 }
 
 pub async fn serve_media(

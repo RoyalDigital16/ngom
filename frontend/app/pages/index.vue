@@ -13,6 +13,9 @@ const sourceLang = ref('auto')
 const targetLang = ref('fr')
 const translationProvider = ref('local')
 const autoRender = ref(false)
+const settingsOpen = ref(false)
+const maxSpeedupRatio = ref(1.3)
+const duckingDb = ref(-3.0)
 
 const isSubmitting = ref(false)
 const errorMsg = ref<string | null>(null)
@@ -100,6 +103,8 @@ async function submitJob() {
     formData.append('target_lang', targetLang.value)
     formData.append('translation_provider', translationProvider.value)
     formData.append('auto_render', String(autoRender.value))
+    formData.append('max_speedup_ratio', String(maxSpeedupRatio.value))
+    formData.append('ducking_db', String(duckingDb.value))
 
     const job = await $fetch<DubbingJob>(`${config.public.apiBase}/api/jobs`, {
       method: 'POST',
@@ -273,7 +278,62 @@ async function submitJob() {
           role="alert"
         />
 
-        <div class="flex justify-end">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <UModal v-model:open="settingsOpen">
+            <UButton
+              type="button"
+              variant="outline"
+              color="neutral"
+              icon="i-lucide-sliders-horizontal"
+            >
+              Paramètres audio ({{ maxSpeedupRatio }}x / {{ duckingDb }} dB)
+            </UButton>
+
+            <template #content>
+              <div class="p-6 space-y-4 bg-gray-900 text-gray-100">
+                <h2 class="text-lg font-semibold text-white">Paramètres audio &amp; mixage</h2>
+                <div class="space-y-1.5">
+                  <label for="max_speedup_ratio" class="block text-sm font-medium text-gray-200">
+                    Accélération maximale des phrases longues ({{ maxSpeedupRatio }}x)
+                  </label>
+                  <input
+                    id="max_speedup_ratio"
+                    v-model.number="maxSpeedupRatio"
+                    type="range"
+                    min="1.0"
+                    max="1.8"
+                    step="0.05"
+                    class="w-full accent-primary-500"
+                  >
+                  <p class="text-xs text-gray-400">
+                    Recommandé : 1.25x – 1.35x pour garder une voix naturelle avec pyrubberband.
+                  </p>
+                </div>
+
+                <div class="space-y-1.5">
+                  <label for="ducking_db" class="block text-sm font-medium text-gray-200">
+                    Atténuation musique de fond / ducking ({{ duckingDb }} dB)
+                  </label>
+                  <input
+                    id="ducking_db"
+                    v-model.number="duckingDb"
+                    type="range"
+                    min="-12"
+                    max="0"
+                    step="0.5"
+                    class="w-full accent-primary-500"
+                  >
+                </div>
+
+                <div class="flex justify-end pt-2">
+                  <UButton type="button" color="primary" @click="settingsOpen = false">
+                    Valider
+                  </UButton>
+                </div>
+              </div>
+            </template>
+          </UModal>
+
           <UButton
             type="submit"
             size="lg"

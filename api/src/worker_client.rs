@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use tokio::fs;
-use tokio::sync::RwLock;
+use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
 
 use crate::config::AppConfig;
@@ -18,16 +18,19 @@ pub struct AppState {
     pub config: AppConfig,
     pub jobs: Arc<RwLock<HashMap<String, DubbingJob>>>,
     pub http: reqwest::Client,
+    pub events_tx: broadcast::Sender<DubbingJob>,
 }
 
 impl AppState {
     pub async fn new(config: AppConfig) -> Self {
         let jobs = Self::load_jobs_from_disk(&config.media_dir).await;
         info!("Loaded {} existing dubbing job(s) from disk", jobs.len());
+        let (events_tx, _) = broadcast::channel(128);
         Self {
             config,
             jobs: Arc::new(RwLock::new(jobs)),
             http: reqwest::Client::new(),
+            events_tx,
         }
     }
 
@@ -69,7 +72,8 @@ impl AppState {
     pub async fn insert_job(&self, job: DubbingJob) {
         self.persist_job(&job).await;
         let mut jobs = self.jobs.write().await;
-        jobs.insert(job.id.clone(), job);
+        jobs.insert(job.id.clone(), job.clone());
+        let _ = self.events_tx.send(job);
     }
 
     pub async fn update_job<F>(&self, job_id: &str, f: F)
@@ -88,6 +92,7 @@ impl AppState {
         };
         if let Some(job) = updated {
             self.persist_job(&job).await;
+            let _ = self.events_tx.send(job);
         }
     }
 }
@@ -102,7 +107,8 @@ pub async fn run_analyze_pipeline(
         .update_job(&job_id, |job| {
             job.status = JobStatus::Ingesting;
             job.progress = 15;
-            job.current_step = "Extraction vidéo/audio, séparation Demucs et transcription...".to_string();
+            job.current_step =
+                "Extraction vidéo/audio, séparation Demucs et transcription...".to_string();
         })
         .await;
 
@@ -117,11 +123,11 @@ pub async fn run_analyze_pipeline(
                 Ok(data) => {
                     let speakers = data.speakers.clone();
                     let segments = data.segments.clone();
-                    let target_lang = {
+                    let (target_lang, max_speedup_ratio, ducking_db) = {
                         let jobs = state.jobs.read().await;
                         jobs.get(&job_id)
-                            .map(|j| j.target_lang.clone())
-                            .unwrap_or_else(|| "fr".to_string())
+                            .map(|j| (j.target_lang.clone(), j.max_speedup_ratio, j.ducking_db))
+                            .unwrap_or_else(|| ("fr".to_string(), None, None))
                     };
 
                     state
@@ -143,6 +149,8 @@ pub async fn run_analyze_pipeline(
                             target_lang,
                             speakers,
                             segments,
+                            max_speedup_ratio,
+                            ducking_db,
                         };
                         run_synthesize_pipeline(state, job_id, synth_req).await;
                     }
@@ -208,6 +216,8 @@ pub async fn run_synthesize_pipeline(
                             job.segments = data.segments;
                             job.dubbed_video_url =
                                 Some(format!("/api/jobs/{}/media/{}", job_id, data.dubbed_video_rel));
+                            job.audio_wav_url =
+                                Some(format!("/api/jobs/{}/media/{}", job_id, data.audio_wav_rel));
                             job.subtitle_srt_url =
                                 Some(format!("/api/jobs/{}/media/{}", job_id, data.subtitle_srt_rel));
                             job.status = JobStatus::Completed;

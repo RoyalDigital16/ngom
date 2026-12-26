@@ -52,7 +52,13 @@ pub struct DubbingJob {
     pub segments: Vec<TranscriptSegment>,
     pub original_video_url: Option<String>,
     pub dubbed_video_url: Option<String>,
+    #[serde(default)]
+    pub audio_wav_url: Option<String>,
     pub subtitle_srt_url: Option<String>,
+    #[serde(default)]
+    pub max_speedup_ratio: Option<f64>,
+    #[serde(default)]
+    pub ducking_db: Option<f64>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -88,11 +94,27 @@ pub struct WorkerSynthesizeRequest {
     pub target_lang: String,
     pub speakers: Vec<SpeakerProfile>,
     pub segments: Vec<TranscriptSegment>,
+    pub max_speedup_ratio: Option<f64>,
+    pub ducking_db: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct WorkerSynthesizeResponse {
     pub dubbed_video_rel: String,
+    pub audio_wav_rel: String,
     pub subtitle_srt_rel: String,
     pub segments: Vec<TranscriptSegment>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkerRegenerateSegmentRequest {
+    pub job_id: String,
+    pub speakers: Vec<SpeakerProfile>,
+    pub segment: TranscriptSegment,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WorkerRegenerateSegmentResponse {
+    pub segment_id: usize,
+    pub audio_rel: String,
 }

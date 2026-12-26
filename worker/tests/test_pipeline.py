@@ -2,8 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from app.pipeline.ingest import _vtt_time_to_sec
-from app.pipeline.mix import _sec_to_srt_time, _write_srt
+from app.pipeline.mix import _sec_to_srt_time, _write_srt, apply_fade
 from app.pipeline.translate import _dubbing_prompt
 from app.pipeline.tts_neutts import chunk_text_for_neutts
 
@@ -42,6 +44,14 @@ class TestPipelineHelpers(unittest.TestCase):
         chunks = chunk_text_for_neutts(long_text, max_chars=80)
         self.assertGreater(len(chunks), 1)
         self.assertTrue(all(len(c) <= 80 for c in chunks))
+
+    def test_apply_fade_smoothing(self):
+        sr = 24000
+        signal = np.ones(sr, dtype=np.float32)  # 1 second constant 1.0
+        faded = apply_fade(signal, sr, fade_ms=20.0)
+        self.assertAlmostEqual(float(faded[0]), 0.0, places=5)
+        self.assertAlmostEqual(float(faded[-1]), 0.0, places=5)
+        self.assertAlmostEqual(float(faded[sr // 2]), 1.0, places=5)
 
 
 if __name__ == "__main__":

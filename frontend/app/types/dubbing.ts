@@ -43,7 +43,10 @@ export interface DubbingJob {
   segments: TranscriptSegment[]
   original_video_url: string | null
   dubbed_video_url: string | null
+  audio_wav_url: string | null
   subtitle_srt_url: string | null
+  max_speedup_ratio: number | null
+  ducking_db: number | null
   error: string | null
   created_at: string
   updated_at: string
