@@ -79,18 +79,25 @@ pub async fn create_job(
                     .unwrap_or_else(|| "input.mp4".to_string());
                 let safe_name = file_name.replace(['/', '\\'], "_");
                 let dest = job_dir.join(format!("upload_{}", safe_name));
-                let data = field
-                    .bytes()
+                let mut file = fs::File::create(&dest)
                     .await
-                    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
-                if !data.is_empty() {
-                    let mut file = fs::File::create(&dest)
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                let mut total_bytes: usize = 0;
+                let mut field = field;
+                while let Some(chunk) = field
+                    .chunk()
+                    .await
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
+                {
+                    total_bytes += chunk.len();
+                    file.write_all(&chunk)
                         .await
                         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-                    file.write_all(&data)
-                        .await
-                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                }
+                if total_bytes > 0 {
                     video_path = Some(dest.to_string_lossy().to_string());
+                } else {
+                    let _ = fs::remove_file(&dest).await;
                 }
             }
             "subtitle" => {

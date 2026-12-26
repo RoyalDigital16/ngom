@@ -50,6 +50,7 @@ def transcribe_and_diarize(
             language=lang_arg,
             vad_filter=True,
             word_timestamps=True,
+            hallucination_silence_threshold=2.0,
         )
         segments = []
         for idx, seg in enumerate(raw_segments):
@@ -84,7 +85,7 @@ def _run_diarization(vocals_wav: Path) -> list[tuple[float, float, str]]:
 
         pipeline = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-3.1",
-            use_auth_token=settings.hf_token,
+            token=settings.hf_token,
         )
         diarization = pipeline(str(vocals_wav))
         turns = []
