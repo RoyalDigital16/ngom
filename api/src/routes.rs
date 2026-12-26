@@ -1,0 +1,295 @@
+use std::path::PathBuf;
+
+use axum::body::Body;
+use axum::extract::{Multipart, Path, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use chrono::Utc;
+use tokio::fs;
+use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
+
+use crate::models::{
+    DubbingJob, JobStatus, UpdateSegmentsRequest, WorkerAnalyzeRequest, WorkerSynthesizeRequest,
+};
+use crate::worker_client::{run_analyze_pipeline, run_synthesize_pipeline, AppState};
+
+pub async fn health() -> impl IntoResponse {
+    Json(serde_json::json!({ "status": "ok", "service": "ngom-api" }))
+}
+
+pub async fn create_job(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let job_id = Uuid::new_v4().to_string();
+    let job_dir = state.config.media_dir.join(&job_id);
+    fs::create_dir_all(&job_dir)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let mut source_url: Option<String> = None;
+    let mut video_path: Option<String> = None;
+    let mut subtitle_path: Option<String> = None;
+    let mut source_lang = "auto".to_string();
+    let mut target_lang = "fr".to_string();
+    let mut translation_provider = state.config.default_translation_provider.clone();
+    let mut auto_render = false;
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
+    {
+        let name = field.name().unwrap_or_default().to_string();
+        match name.as_str() {
+            "source_url" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    source_url = Some(val);
+                }
+            }
+            "source_lang" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    source_lang = val;
+                }
+            }
+            "target_lang" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    target_lang = val;
+                }
+            }
+            "translation_provider" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    translation_provider = val;
+                }
+            }
+            "auto_render" => {
+                let val = field.text().await.unwrap_or_default().trim().to_lowercase();
+                auto_render = val == "true" || val == "1";
+            }
+            "video" => {
+                let file_name = field
+                    .file_name()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "input.mp4".to_string());
+                let safe_name = file_name.replace(['/', '\\'], "_");
+                let dest = job_dir.join(format!("upload_{}", safe_name));
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+                if !data.is_empty() {
+                    let mut file = fs::File::create(&dest)
+                        .await
+                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    file.write_all(&data)
+                        .await
+                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    video_path = Some(dest.to_string_lossy().to_string());
+                }
+            }
+            "subtitle" => {
+                let file_name = field
+                    .file_name()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "subtitles.srt".to_string());
+                let safe_name = file_name.replace(['/', '\\'], "_");
+                let dest = job_dir.join(format!("sub_{}", safe_name));
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+                if !data.is_empty() {
+                    let mut file = fs::File::create(&dest)
+                        .await
+                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    file.write_all(&data)
+                        .await
+                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    subtitle_path = Some(dest.to_string_lossy().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if source_url.is_none() && video_path.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Veuillez fournir un fichier vidéo ou une URL (YouTube / lien direct).".to_string(),
+        ));
+    }
+
+    let source_type = if video_path.is_some() {
+        "upload".to_string()
+    } else {
+        "url".to_string()
+    };
+
+    let now = Utc::now();
+    let job = DubbingJob {
+        id: job_id.clone(),
+        status: JobStatus::Queued,
+        progress: 0,
+        current_step: "Initialisation de la tâche...".to_string(),
+        source_type,
+        source_url: source_url.clone(),
+        source_lang: source_lang.clone(),
+        target_lang: target_lang.clone(),
+        translation_provider: translation_provider.clone(),
+        auto_render,
+        speakers: Vec::new(),
+        segments: Vec::new(),
+        original_video_url: None,
+        dubbed_video_url: None,
+        subtitle_srt_url: None,
+        error: None,
+        created_at: now,
+        updated_at: now,
+    };
+
+    state.insert_job(job.clone()).await;
+
+    let analyze_req = WorkerAnalyzeRequest {
+        job_id: job_id.clone(),
+        source_url,
+        video_path,
+        subtitle_path,
+        source_lang,
+        target_lang,
+        translation_provider,
+    };
+
+    let state_clone = state.clone();
+    let job_id_clone = job_id.clone();
+    tokio::spawn(async move {
+        run_analyze_pipeline(state_clone, job_id_clone, analyze_req, auto_render).await;
+    });
+
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+pub async fn list_jobs(State(state): State<AppState>) -> impl IntoResponse {
+    let jobs = state.jobs.read().await;
+    let mut list: Vec<DubbingJob> = jobs.values().cloned().collect();
+    list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Json(list)
+}
+
+pub async fn get_job(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let jobs = state.jobs.read().await;
+    jobs.get(&job_id)
+        .cloned()
+        .map(Json)
+        .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))
+}
+
+pub async fn delete_job(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let removed = {
+        let mut jobs = state.jobs.write().await;
+        jobs.remove(&job_id)
+    };
+    if removed.is_none() {
+        return Err((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()));
+    }
+    let job_dir = state.config.media_dir.join(&job_id);
+    let _ = fs::remove_dir_all(job_dir).await;
+    Ok((StatusCode::OK, Json(serde_json::json!({ "deleted": job_id }))))
+}
+
+pub async fn update_segments(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    Json(payload): Json<UpdateSegmentsRequest>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let updated = {
+        let mut jobs = state.jobs.write().await;
+        let job = jobs
+            .get_mut(&job_id)
+            .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?;
+
+        if let Some(speakers) = payload.speakers {
+            job.speakers = speakers;
+        }
+        job.segments = payload.segments;
+        job.updated_at = Utc::now();
+        job.clone()
+    };
+
+    state.persist_job(&updated).await;
+    Ok(Json(updated))
+}
+
+pub async fn trigger_render(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let job = {
+        let jobs = state.jobs.read().await;
+        jobs.get(&job_id)
+            .cloned()
+            .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?
+    };
+
+    if job.segments.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Aucun segment à synthétiser pour cette tâche.".to_string(),
+        ));
+    }
+
+    let synth_req = WorkerSynthesizeRequest {
+        job_id: job.id.clone(),
+        target_lang: job.target_lang.clone(),
+        speakers: job.speakers.clone(),
+        segments: job.segments.clone(),
+    };
+
+    let state_clone = state.clone();
+    let job_id_clone = job.id.clone();
+    tokio::spawn(async move {
+        run_synthesize_pipeline(state_clone, job_id_clone, synth_req).await;
+    });
+
+    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({ "status": "rendering_started" }))))
+}
+
+pub async fn serve_media(
+    State(state): State<AppState>,
+    Path((job_id, rel_path)): Path<(String, String)>,
+) -> Result<Response, (StatusCode, String)> {
+    if rel_path.contains("..") || job_id.contains("..") {
+        return Err((StatusCode::BAD_REQUEST, "Chemin invalide".to_string()));
+    }
+
+    let file_path: PathBuf = state.config.media_dir.join(&job_id).join(&rel_path);
+    let bytes = fs::read(&file_path)
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "Fichier média introuvable".to_string()))?;
+
+    let content_type = match file_path.extension().and_then(|e| e.to_str()) {
+        Some("mp4") => "video/mp4",
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("srt") => "text/plain; charset=utf-8",
+        Some("vtt") => "text/vtt; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(bytes))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}

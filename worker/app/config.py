@@ -1,0 +1,34 @@
+import os
+from dataclasses import dataclass
+
+
+@dataclass
+class Settings:
+    media_dir: str = os.getenv("MEDIA_DIR", "/data/media")
+
+    # Translation settings
+    translation_provider: str = os.getenv("TRANSLATION_PROVIDER", "local")
+    local_llm_base_url: str = os.getenv("LOCAL_LLM_BASE_URL", "http://ollama:11434/v1")
+    local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:7b")
+
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+    deepl_api_key: str = os.getenv("DEEPL_API_KEY", "")
+
+    # CPU AI models
+    whisper_model: str = os.getenv("WHISPER_MODEL", "small")
+    whisper_compute_type: str = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+    demucs_model: str = os.getenv("DEMUCS_MODEL", "htdemucs")
+    neutts_model: str = os.getenv("NEUTTS_MODEL", "neuphonic/neutts-mini-1")
+    hf_token: str = os.getenv("HF_TOKEN", "")
+
+    # Audio mixing
+    max_speedup_ratio: float = float(os.getenv("MAX_SPEEDUP_RATIO", "1.30"))
+    ducking_db: float = float(os.getenv("DUCKING_DB", "-3.0"))
+
+
+settings = Settings()

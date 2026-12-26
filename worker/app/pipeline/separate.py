@@ -1,0 +1,34 @@
+import subprocess
+from pathlib import Path
+
+from app.config import settings
+
+
+def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Path]:
+    """
+    Use Demucs on CPU to split audio into clean vocals and background accompaniment/music.
+    Returns: (vocals_wav_path, accompaniment_wav_path)
+    """
+    sep_out = job_dir / "separated"
+    sep_out.mkdir(parents=True, exist_ok=True)
+
+    cmd = [
+        "demucs",
+        "--two-stems=vocals",
+        "-n", settings.demucs_model,
+        "--device", "cpu",
+        "-o", str(sep_out),
+        str(audio_wav),
+    ]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Demucs failed: {proc.stderr[-1000:]}")
+
+    stem_dir = sep_out / settings.demucs_model / audio_wav.stem
+    vocals = stem_dir / "vocals.wav"
+    accompaniment = stem_dir / "no_vocals.wav"
+
+    if not vocals.exists() or not accompaniment.exists():
+        raise FileNotFoundError(f"Expected Demucs outputs not found in {stem_dir}")
+
+    return vocals, accompaniment

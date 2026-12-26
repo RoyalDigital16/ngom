@@ -1,0 +1,332 @@
+<script setup lang="ts">
+import type { DubbingJob } from '~/types/dubbing'
+
+const config = useRuntimeConfig()
+const router = useRouter()
+
+const sourceMode = ref<'url' | 'upload'>('url')
+const sourceUrl = ref('')
+const videoFile = ref<File | null>(null)
+const subtitleFile = ref<File | null>(null)
+
+const sourceLang = ref('auto')
+const targetLang = ref('fr')
+const translationProvider = ref('local')
+const autoRender = ref(false)
+
+const isSubmitting = ref(false)
+const errorMsg = ref<string | null>(null)
+const urlTouched = ref(false)
+const recentJobs = ref<DubbingJob[]>([])
+
+async function fetchRecentJobs() {
+  try {
+    recentJobs.value = await $fetch<DubbingJob[]>(`${config.public.apiBase}/api/jobs`)
+  } catch {
+    // API might not be reachable during SSR/initial load
+  }
+}
+
+async function deleteJob(id: string) {
+  try {
+    await $fetch(`${config.public.apiBase}/api/jobs/${id}`, { method: 'DELETE' })
+    recentJobs.value = recentJobs.value.filter((j) => j.id !== id)
+  } catch {
+    // ignore
+  }
+}
+
+onMounted(fetchRecentJobs)
+
+const sourceLanguages = [
+  { label: 'Détection automatique (Whisper)', value: 'auto' },
+  { label: 'Anglais (en)', value: 'en' },
+  { label: 'Français (fr)', value: 'fr' },
+  { label: 'Espagnol (es)', value: 'es' },
+  { label: 'Allemand (de)', value: 'de' },
+  { label: 'Portugais (pt)', value: 'pt' },
+  { label: 'Italien (it)', value: 'it' },
+  { label: 'Coréen (ko)', value: 'ko' },
+  { label: 'Chinois (zh)', value: 'zh' },
+  { label: 'Japonais (ja)', value: 'ja' },
+]
+
+// 9 languages natively supported by NeuTTS Mini 1
+const targetLanguages = sourceLanguages.filter((l) => l.value !== 'auto')
+
+const providers = [
+  { label: 'LLM Local (Ollama / OpenAI-compatible)', value: 'local' },
+  { label: 'Google Gemini API', value: 'gemini' },
+  { label: 'OpenAI API', value: 'openai' },
+  { label: 'DeepL API', value: 'deepl' },
+]
+
+function onVideoSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  videoFile.value = input.files?.[0] ?? null
+}
+
+function onSubtitleSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  subtitleFile.value = input.files?.[0] ?? null
+}
+
+async function submitJob() {
+  errorMsg.value = null
+  if (sourceMode.value === 'url' && !sourceUrl.value.trim()) {
+    urlTouched.value = true
+    errorMsg.value = 'Veuillez saisir une URL YouTube ou un lien vidéo direct.'
+    return
+  }
+  if (sourceMode.value === 'upload' && !videoFile.value) {
+    errorMsg.value = 'Veuillez sélectionner un fichier vidéo local.'
+    return
+  }
+
+  isSubmitting.value = true
+  try {
+    const formData = new FormData()
+    if (sourceMode.value === 'url') {
+      formData.append('source_url', sourceUrl.value.trim())
+    } else if (videoFile.value) {
+      formData.append('video', videoFile.value)
+    }
+
+    if (subtitleFile.value) {
+      formData.append('subtitle', subtitleFile.value)
+    }
+
+    formData.append('source_lang', sourceLang.value)
+    formData.append('target_lang', targetLang.value)
+    formData.append('translation_provider', translationProvider.value)
+    formData.append('auto_render', String(autoRender.value))
+
+    const job = await $fetch<DubbingJob>(`${config.public.apiBase}/api/jobs`, {
+      method: 'POST',
+      body: formData,
+    })
+
+    await router.push(`/jobs/${job.id}`)
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erreur lors de la création de la tâche.'
+    errorMsg.value = message
+  } finally {
+    isSubmitting.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="mx-auto max-w-3xl space-y-6">
+    <div class="space-y-2">
+      <h1 class="text-2xl font-bold tracking-tight text-white">
+        Traduire et doubler une vidéo avec clonage vocal
+      </h1>
+      <p class="text-sm text-gray-400">
+        Séparation voix/musique (Demucs), transcription &amp; diarisation (WhisperX), traduction configurable (Local ou Cloud) et clonage vocal CPU via NeuTTS.
+      </p>
+    </div>
+
+    <UCard class="bg-gray-900 border-gray-800">
+      <form method="POST" class="space-y-6" @submit.prevent="submitJob">
+        <!-- Source Type Selector -->
+        <fieldset class="space-y-2">
+          <legend class="text-sm font-medium text-gray-200">Source vidéo</legend>
+          <div class="flex gap-2">
+            <UButton
+              type="button"
+              :variant="sourceMode === 'url' ? 'solid' : 'outline'"
+              color="primary"
+              icon="i-lucide-link"
+              @click="sourceMode = 'url'"
+            >
+              URL YouTube / Vidéo
+            </UButton>
+            <UButton
+              type="button"
+              :variant="sourceMode === 'upload' ? 'solid' : 'outline'"
+              color="primary"
+              icon="i-lucide-upload"
+              @click="sourceMode = 'upload'"
+            >
+              Fichier local
+            </UButton>
+          </div>
+        </fieldset>
+
+        <!-- URL Input -->
+        <div v-if="sourceMode === 'url'" class="space-y-1.5">
+          <label for="source_url" class="block text-sm font-medium text-gray-200">
+            URL de la vidéo <span aria-hidden="true" class="text-red-400">*</span>
+          </label>
+          <UInput
+            id="source_url"
+            v-model="sourceUrl"
+            name="source_url"
+            type="url"
+            placeholder="https://www.youtube.com/watch?v=..."
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            class="w-full"
+            @blur="urlTouched = true"
+          />
+          <p v-if="urlTouched && !sourceUrl.trim()" class="text-xs text-red-400" role="alert">
+            Une URL valide est requise.
+          </p>
+        </div>
+
+        <!-- Local File Input -->
+        <div v-else class="space-y-1.5">
+          <label for="video_file" class="block text-sm font-medium text-gray-200">
+            Fichier vidéo (.mp4, .mkv, .mov) <span aria-hidden="true" class="text-red-400">*</span>
+          </label>
+          <input
+            id="video_file"
+            name="video"
+            type="file"
+            accept="video/*"
+            class="block w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-300 file:mr-4 file:rounded-md file:border-0 file:bg-primary-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-primary-500"
+            @change="onVideoSelected"
+          >
+        </div>
+
+        <!-- Optional Subtitles -->
+        <div class="space-y-1.5">
+          <label for="subtitle_file" class="block text-sm font-medium text-gray-200">
+            Sous-titres d'origine (optionnel — .srt ou .vtt)
+          </label>
+          <input
+            id="subtitle_file"
+            name="subtitle"
+            type="file"
+            accept=".srt,.vtt"
+            class="block w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-300 file:mr-4 file:rounded-md file:border-0 file:bg-gray-700 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-gray-600"
+            @change="onSubtitleSelected"
+          >
+          <p class="text-xs text-gray-400">
+            Si aucun sous-titre n'est fourni, Whisper transcrira automatiquement la piste vocale isolée.
+          </p>
+        </div>
+
+        <!-- Languages & Translation Engine -->
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <label for="source_lang" class="block text-sm font-medium text-gray-200">
+              Langue d'origine
+            </label>
+            <USelect
+              id="source_lang"
+              v-model="sourceLang"
+              name="source_lang"
+              :items="sourceLanguages"
+              class="w-full"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="target_lang" class="block text-sm font-medium text-gray-200">
+              Langue cible (NeuTTS)
+            </label>
+            <USelect
+              id="target_lang"
+              v-model="targetLang"
+              name="target_lang"
+              :items="targetLanguages"
+              class="w-full"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="translation_provider" class="block text-sm font-medium text-gray-200">
+            Moteur de traduction
+          </label>
+          <USelect
+            id="translation_provider"
+            v-model="translationProvider"
+            name="translation_provider"
+            :items="providers"
+            class="w-full"
+          />
+        </div>
+
+        <!-- Studio Review Toggle -->
+        <div class="flex items-center justify-between rounded-lg border border-gray-800 bg-gray-950/60 p-3">
+          <div>
+            <label for="auto_render" class="text-sm font-medium text-gray-200">
+              Rendu automatique sans étape Studio
+            </label>
+            <p class="text-xs text-gray-400">
+              Désactivé par défaut pour vous permettre de vérifier les voix et corriger la traduction avant le clonage NeuTTS.
+            </p>
+          </div>
+          <USwitch id="auto_render" v-model="autoRender" name="auto_render" />
+        </div>
+
+        <UAlert
+          v-if="errorMsg"
+          color="error"
+          variant="soft"
+          icon="i-lucide-alert-circle"
+          :title="errorMsg"
+          role="alert"
+        />
+
+        <div class="flex justify-end">
+          <UButton
+            type="submit"
+            size="lg"
+            color="primary"
+            icon="i-lucide-sparkles"
+            :loading="isSubmitting"
+            :disabled="isSubmitting"
+          >
+            Lancer l'analyse et la traduction
+          </UButton>
+        </div>
+      </form>
+    </UCard>
+
+    <UCard v-if="recentJobs.length > 0" class="bg-gray-900 border-gray-800">
+      <template #header>
+        <h2 class="text-base font-semibold text-white">Projets récents</h2>
+      </template>
+
+      <div class="divide-y divide-gray-800">
+        <div
+          v-for="item in recentJobs"
+          :key="item.id"
+          class="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+        >
+          <div class="space-y-0.5">
+            <NuxtLink
+              :to="`/jobs/${item.id}`"
+              class="text-sm font-medium text-primary-400 hover:underline"
+            >
+              {{ item.source_url || `Upload local (${item.id.slice(0, 8)})` }}
+            </NuxtLink>
+            <p class="text-xs text-gray-400">
+              {{ item.source_lang }} → {{ item.target_lang }} · {{ item.translation_provider }}
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <UBadge color="neutral" variant="subtle" size="xs">
+              {{ item.status }} ({{ item.progress }}%)
+            </UBadge>
+            <UButton
+              type="button"
+              variant="ghost"
+              color="error"
+              size="xs"
+              icon="i-lucide-trash-2"
+              aria-label="Supprimer le projet"
+              @click="deleteJob(item.id)"
+            />
+          </div>
+        </div>
+      </div>
+    </UCard>
+  </div>
+</template>

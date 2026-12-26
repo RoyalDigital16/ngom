@@ -1,0 +1,108 @@
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+import pysrt
+import webvtt
+
+
+def _run(cmd: list[str]) -> None:
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Command failed ({' '.join(cmd)}): {proc.stderr[-1000:]}")
+
+
+def ingest_media(
+    job_dir: Path,
+    source_url: Optional[str] = None,
+    video_path: Optional[str] = None,
+    subtitle_path: Optional[str] = None,
+) -> tuple[Path, Path, Optional[list[dict]]]:
+    """
+    Download or copy input video, extract audio as WAV (44.1kHz stereo for Demucs),
+    and parse optional .srt/.vtt subtitles.
+    Returns: (normalized_video_path, extracted_audio_wav_path, optional_subtitles)
+    """
+    job_dir.mkdir(parents=True, exist_ok=True)
+    target_video = job_dir / "original.mp4"
+
+    if video_path and os.path.exists(video_path):
+        shutil.copy2(video_path, target_video)
+    elif source_url:
+        # yt-dlp handles both YouTube URLs and direct video links
+        _run([
+            "yt-dlp",
+            "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "--merge-output-format", "mp4",
+            "-o", str(target_video),
+            source_url,
+        ])
+    else:
+        raise ValueError("Either source_url or video_path must be provided.")
+
+    extracted_audio = job_dir / "audio.wav"
+    _run([
+        "ffmpeg", "-y",
+        "-i", str(target_video),
+        "-vn",
+        "-acodec", "pcm_s16le",
+        "-ar", "44100",
+        "-ac", "2",
+        str(extracted_audio),
+    ])
+
+    parsed_subs = None
+    if subtitle_path and os.path.exists(subtitle_path):
+        parsed_subs = parse_subtitles(Path(subtitle_path))
+
+    return target_video, extracted_audio, parsed_subs
+
+
+def parse_subtitles(sub_path: Path) -> list[dict]:
+    ext = sub_path.suffix.lower()
+    segments: list[dict] = []
+
+    if ext == ".srt":
+        subs = pysrt.open(str(sub_path), encoding="utf-8")
+        for idx, item in enumerate(subs):
+            start = item.start.ordinal / 1000.0
+            end = item.end.ordinal / 1000.0
+            text = item.text.replace("\n", " ").strip()
+            if text:
+                segments.append({
+                    "id": idx,
+                    "start": round(start, 3),
+                    "end": round(end, 3),
+                    "speaker_id": "SPEAKER_00",
+                    "original_text": text,
+                })
+    elif ext == ".vtt":
+        for idx, caption in enumerate(webvtt.read(str(sub_path))):
+            start = _vtt_time_to_sec(caption.start)
+            end = _vtt_time_to_sec(caption.end)
+            text = caption.text.replace("\n", " ").strip()
+            if text:
+                segments.append({
+                    "id": idx,
+                    "start": round(start, 3),
+                    "end": round(end, 3),
+                    "speaker_id": "SPEAKER_00",
+                    "original_text": text,
+                })
+    else:
+        raise ValueError(f"Unsupported subtitle format: {ext}. Use .srt or .vtt.")
+
+    return segments
+
+
+def _vtt_time_to_sec(ts: str) -> float:
+    parts = ts.strip().split(":")
+    if len(parts) == 3:
+        h, m, s = parts
+        return int(h) * 3600 + int(m) * 60 + float(s)
+    elif len(parts) == 2:
+        m, s = parts
+        return int(m) * 60 + float(s)
+    return float(ts)

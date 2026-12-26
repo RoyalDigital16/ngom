@@ -1,0 +1,103 @@
+import logging
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+from app.config import settings
+from app.pipeline.ingest import ingest_media
+from app.pipeline.separate import separate_vocals_and_music
+from app.pipeline.transcribe import transcribe_and_diarize
+from app.pipeline.translate import translate_segments
+from app.pipeline.tts_neutts import synthesize_segments_with_neutts
+from app.pipeline.mix import time_stretch_and_mix
+
+logging.basicConfig(level=logging.INFO)
+app = FastAPI(title="Ngom CPU AI Worker", version="0.1.0")
+
+
+class AnalyzeRequest(BaseModel):
+    job_id: str
+    source_url: Optional[str] = None
+    video_path: Optional[str] = None
+    subtitle_path: Optional[str] = None
+    source_lang: str = "auto"
+    target_lang: str = "fr"
+    translation_provider: str = "local"
+
+
+class SynthesizeRequest(BaseModel):
+    job_id: str
+    target_lang: str
+    speakers: list[dict]
+    segments: list[dict]
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "ngom-worker-cpu"}
+
+
+@app.post("/analyze")
+def analyze(req: AnalyzeRequest):
+    job_dir = Path(settings.media_dir) / req.job_id
+    try:
+        video_path, audio_wav, existing_subs = ingest_media(
+            job_dir=job_dir,
+            source_url=req.source_url,
+            video_path=req.video_path,
+            subtitle_path=req.subtitle_path,
+        )
+        vocals_wav, _accompaniment_wav = separate_vocals_and_music(job_dir, audio_wav)
+        speakers, segments = transcribe_and_diarize(
+            job_dir=job_dir,
+            vocals_wav=vocals_wav,
+            source_lang=req.source_lang,
+            existing_subtitles=existing_subs,
+        )
+        segments = translate_segments(
+            segments=segments,
+            source_lang=req.source_lang,
+            target_lang=req.target_lang,
+            provider=req.translation_provider,
+        )
+        return {
+            "speakers": speakers,
+            "segments": segments,
+            "original_video_rel": video_path.name,
+        }
+    except Exception as exc:
+        logging.exception("Analyze pipeline failed for job %s", req.job_id)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/synthesize")
+def synthesize(req: SynthesizeRequest):
+    job_dir = Path(settings.media_dir) / req.job_id
+    try:
+        original_video = job_dir / "original.mp4"
+        accompaniment_wav = job_dir / "separated" / settings.demucs_model / "audio" / "no_vocals.wav"
+
+        if not original_video.exists() or not accompaniment_wav.exists():
+            raise FileNotFoundError("Missing analyzed media artifacts for synthesis.")
+
+        synthesize_segments_with_neutts(
+            job_dir=job_dir,
+            speakers=req.speakers,
+            segments=req.segments,
+        )
+        dubbed_video, srt_path, updated_segments = time_stretch_and_mix(
+            job_dir=job_dir,
+            original_video=original_video,
+            accompaniment_wav=accompaniment_wav,
+            segments=req.segments,
+        )
+        return {
+            "dubbed_video_rel": dubbed_video.name,
+            "subtitle_srt_rel": srt_path.name,
+            "segments": updated_segments,
+        }
+    except Exception as exc:
+        logging.exception("Synthesize pipeline failed for job %s", req.job_id)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
