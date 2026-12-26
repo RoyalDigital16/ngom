@@ -4,7 +4,7 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
 
 ## Architecture
 
-- **Frontend (`frontend/`)** : Nuxt 3 + Nuxt UI (upload / URL YouTube, sous-titres optionnels, Studio d'édition des timecodes & voix).
+- **Frontend (`frontend/`)** : Nuxt 4 + Nuxt UI 4 (upload / URL YouTube, sous-titres optionnels, Studio d'édition des timecodes & voix).
 - **API & Orchestrateur (`api/`)** : Rust (`Axum`) — gestion des tâches, streaming des médias et orchestration.
 - **Worker IA CPU (`worker/`)** : Python (`FastAPI`) :
   - Ingestion vidéo & sous-titres : `yt-dlp`, `ffmpeg`, `pysrt`, `webvtt-py`

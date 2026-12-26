@@ -19,7 +19,7 @@ Ce document liste les tâches restantes pour finaliser et industrialiser le proj
 - [ ] Remplacer le polling côté frontend par des événements temps réel (**SSE** ou **WebSocket** `/api/jobs/:id/events`) pour afficher la progression étape par étape (`Demucs`, `Whisper`, `Traduction`, `NeuTTS`, `FFmpeg`).
 - [ ] Ajouter la configuration dynamique des clés API / URL Ollama via une route sécurisée (ou headers par session) sans redémarrer les conteneurs.
 
-## 4. Frontend Nuxt 3 + Nuxt UI (`frontend/`)
+## 4. Frontend Nuxt 4 + Nuxt UI 4 (`frontend/`)
 - [ ] Ajouter une fenêtre de **Paramètres** pour configurer le fournisseur de traduction et les options audio (`MAX_SPEEDUP_RATIO`, `DUCKING_DB`).
 - [ ] Améliorer le Studio avec synchronisation au clic entre le lecteur vidéo et les timecodes de la timeline.
 - [ ] Ajouter le téléchargement de la piste audio seule (`.wav` / `.mp3`) et des sous-titres incrustés (*hardsubs* en option `ffmpeg`).
