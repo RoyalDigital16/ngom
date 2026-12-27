@@ -155,15 +155,27 @@ def _run_diarization(vocals_wav: Path, hf_token: Optional[str] = None) -> list[t
         logger.info("HF_TOKEN not set; using acoustic diarization fallback.")
         return []
     try:
+        import torch
         from pyannote.audio import Pipeline
 
         pipeline = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-3.1",
             token=effective_token,
         )
-        diarization = pipeline(str(vocals_wav))
+        audio_np, sr = sf.read(str(vocals_wav), dtype="float32")
+        if audio_np.ndim == 1:
+            waveform = torch.from_numpy(audio_np).unsqueeze(0)
+        else:
+            waveform = torch.from_numpy(audio_np.T)
+
+        output = pipeline({"waveform": waveform, "sample_rate": int(sr)})
+        annotation = (
+            getattr(output, "exclusive_speaker_diarization", None)
+            or getattr(output, "speaker_diarization", None)
+            or output
+        )
         turns = []
-        for turn, _, speaker in diarization.itertracks(yield_label=True):
+        for turn, _, speaker in annotation.itertracks(yield_label=True):
             turns.append((float(turn.start), float(turn.end), str(speaker)))
         return turns
     except Exception as exc:
