@@ -94,6 +94,8 @@ pub struct WorkerAnalyzeRequest {
     pub source_url: Option<String>,
     pub video_path: Option<String>,
     pub subtitle_path: Option<String>,
+    pub cookies_path: Option<String>,
+    pub user_agent: Option<String>,
     pub source_lang: String,
     pub target_lang: String,
     pub translation_provider: String,

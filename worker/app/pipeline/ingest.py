@@ -19,6 +19,8 @@ def ingest_media(
     source_url: Optional[str] = None,
     video_path: Optional[str] = None,
     subtitle_path: Optional[str] = None,
+    cookies_path: Optional[str] = None,
+    user_agent: Optional[str] = None,
 ) -> tuple[Path, Path, Optional[list[dict]]]:
     """
     Download or copy input video, extract audio as WAV (44.1kHz stereo for Demucs),
@@ -42,14 +44,21 @@ def ingest_media(
             ])
     elif source_url:
         # yt-dlp handles both YouTube URLs and direct video links
-        _run([
+        cmd = [
             "yt-dlp",
             "--no-playlist",
+            "--js-runtimes", "node",
+            "--remote-components", "ejs:github",
             "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "--merge-output-format", "mp4",
             "-o", str(target_video),
-            source_url,
-        ])
+        ]
+        if user_agent:
+            cmd += ["--user-agent", user_agent]
+        if cookies_path and os.path.exists(cookies_path):
+            cmd += ["--cookies", cookies_path]
+        cmd.append(source_url)
+        _run(cmd)
     else:
         raise ValueError("Either source_url or video_path must be provided.")
 

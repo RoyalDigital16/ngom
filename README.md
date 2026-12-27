@@ -62,7 +62,8 @@ cargo check --manifest-path api/Cargo.toml
 **Terminal 1 — Worker IA Python (`:8000`)**
 ```bash
 cd worker
-python3 -m venv .venv && source .venv/bin/activate
+# Use Python 3.12: 3.15 has no onnxruntime wheel and breaks faster-whisper
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 pip install git+https://github.com/neuphonic/neutts.git || true
@@ -73,6 +74,7 @@ MEDIA_DIR=/tmp/ngom_media uvicorn app.main:app --host 0.0.0.0 --port 8000 --relo
 **Terminal 2 — API Rust (`:8080`)**
 ```bash
 cd api
+# On Fedora/Bluefin (Homebrew OpenSSL): OPENSSL_DIR=$(brew --prefix openssl)
 MEDIA_DIR=/tmp/ngom_media WORKER_URL=http://localhost:8000 cargo run
 ```
 *(Si Redis tourne en local, ajoutez `REDIS_URL=redis://127.0.0.1:6379`; sinon l'API bascule automatiquement sur la persistance disque `job.json`.)*
@@ -85,6 +87,14 @@ NUXT_PUBLIC_API_BASE=http://localhost:8080 npm run dev
 ```
 
 Ouvrez ensuite [http://localhost:3000](http://localhost:3000).
+
+### Lancer les 3 services en une commande (Linux)
+
+```bash
+./scripts/run_local.sh
+```
+
+Le script arrête d'abord toute instance précédente (ports 8000/8080/3000), puis démarre worker, API et frontend. Logs dans `/tmp/opencode/ngom-*.log`. `Ctrl+C` arrête tout.
 
 ## Déploiement sur Dokploy
 

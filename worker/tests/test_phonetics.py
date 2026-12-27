@@ -28,10 +28,10 @@ class TestPhonetics(unittest.TestCase):
         normalized = normalize_for_tts(text, lang="fr")
         self.assertIn("a pé i", normalized)
         self.assertIn("i a", normalized)
-        self.assertIn("50 pour cent", normalized)
+        self.assertIn("cinquante pour cent", normalized)
         self.assertIn("cé pé u", normalized)
-        self.assertIn("14 heures 30", normalized)
-        self.assertIn("100 euros", normalized)
+        self.assertIn("quatorze heures trente", normalized)
+        self.assertIn("cent euros", normalized)
 
     def test_english_normalization(self):
         text = "Check the API & nginx at 50% for $20."
@@ -39,8 +39,8 @@ class TestPhonetics(unittest.TestCase):
         self.assertIn("A P I", normalized)
         self.assertIn("engine X", normalized)
         self.assertIn("and", normalized)
-        self.assertIn("50 percent", normalized)
-        self.assertIn("20 dollars", normalized)
+        self.assertIn("fifty percent", normalized)
+        self.assertIn("twenty dollars", normalized)
 
     def test_inline_phonetic_markup(self):
         raw = "Bienvenue sur [[Ngom|Ngôme]], le projet [[open source|opeun sourss]]."

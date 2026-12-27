@@ -1,6 +1,6 @@
 # Errors
 
-- `cargo check` fails with `openssl-sys` not finding OpenSSL: install `pkg-config libssl-dev` (Debian/Ubuntu).
+- `cargo check` fails with `openssl-sys` not finding OpenSSL: Debian/Ubuntu install `pkg-config libssl-dev`; on Bluefin/Fedora with Homebrew use `OPENSSL_DIR=$(brew --prefix openssl)`.
 - `tests/test_pipeline.py` fails to import `numpy`/`soundfile`: install worker requirements or run only `test_phonetics.py`.
 - `test_phonetics.py` must be run from repo root as `python3 -m unittest worker/tests/test_phonetics.py`; it inserts worker path itself.
 - Docker compose validation in CI uses `--env-file .env.example`; missing `.env` locally is okay for config check.

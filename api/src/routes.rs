@@ -40,6 +40,8 @@ pub async fn create_job(
     let mut source_url: Option<String> = None;
     let mut video_path: Option<String> = None;
     let mut subtitle_path: Option<String> = None;
+    let mut cookies_path: Option<String> = None;
+    let mut user_agent: Option<String> = None;
     let mut source_lang = "auto".to_string();
     let mut target_lang = "fr".to_string();
     let mut translation_provider = state.config.default_translation_provider.clone();
@@ -211,6 +213,33 @@ pub async fn create_job(
                     subtitle_path = Some(dest.to_string_lossy().to_string());
                 }
             }
+            "user_agent" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    user_agent = Some(val);
+                }
+            }
+            "cookies" => {
+                let file_name = field
+                    .file_name()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "cookies.txt".to_string());
+                let safe_name = file_name.replace(['/', '\\'], "_");
+                let dest = job_dir.join(format!("cookies_{}", safe_name));
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+                if !data.is_empty() {
+                    let mut file = fs::File::create(&dest)
+                        .await
+                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    file.write_all(&data)
+                        .await
+                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    cookies_path = Some(dest.to_string_lossy().to_string());
+                }
+            }
             _ => {}
         }
     }
@@ -266,6 +295,8 @@ pub async fn create_job(
         source_url,
         video_path,
         subtitle_path,
+        cookies_path,
+        user_agent,
         source_lang,
         target_lang,
         translation_provider,

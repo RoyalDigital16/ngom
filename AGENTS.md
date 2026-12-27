@@ -11,12 +11,12 @@ AI video translation/dubbing app: Nuxt 4 frontend, Rust (Axum) API orchestrator,
 
 ## Verify
 
-- Rust build prerequisite (Debian/Ubuntu): `sudo apt-get install -y pkg-config libssl-dev`
+- Rust build prerequisite: Debian/Ubuntu `sudo apt-get install -y pkg-config libssl-dev`; Fedora/Bluefin use `OPENSSL_DIR=$(brew --prefix openssl)` (Homebrew) or install `openssl-devel`.
 - Rust: `cargo check --manifest-path api/Cargo.toml`
-- Python compile (CI form): `cd worker && python3 -m py_compile app/main.py app/config.py app/pipeline/*.py tests/test_pipeline.py`
+- Python compile (CI form): `cd worker && python3.12 -m py_compile app/main.py app/config.py app/pipeline/*.py tests/test_pipeline.py`
 - Python compile (README form): `python3 -m compileall -q worker/app`
-- Unit tests (lightweight, no heavy deps): `python3 -m unittest worker/tests/test_phonetics.py`
-- Unit tests (needs worker deps: numpy, soundfile, torch, etc.): `cd worker && python3 -m unittest tests.test_pipeline`
+- Unit tests (lightweight, no heavy deps): `python3.12 -m unittest worker/tests/test_phonetics.py`
+- Unit tests (needs worker deps: numpy, soundfile, torch, etc.): `cd worker && python3.12 -m unittest tests.test_pipeline`
 - Compose config: `docker compose --env-file .env.example config --quiet`
 
 ## Run locally

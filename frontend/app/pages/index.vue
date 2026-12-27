@@ -8,6 +8,8 @@ const sourceMode = ref<'url' | 'upload'>('url')
 const sourceUrl = ref('')
 const videoFile = ref<File | null>(null)
 const subtitleFile = ref<File | null>(null)
+const cookiesFile = ref<File | null>(null)
+const userAgent = ref('')
 
 const sourceLang = ref('auto')
 const targetLang = ref('fr')
@@ -103,6 +105,11 @@ function onSubtitleSelected(event: Event) {
   subtitleFile.value = input.files?.[0] ?? null
 }
 
+function onCookiesSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  cookiesFile.value = input.files?.[0] ?? null
+}
+
 async function submitJob() {
   errorMsg.value = null
   if (sourceMode.value === 'url' && !sourceUrl.value.trim()) {
@@ -126,6 +133,14 @@ async function submitJob() {
 
     if (subtitleFile.value) {
       formData.append('subtitle', subtitleFile.value)
+    }
+
+    if (cookiesFile.value) {
+      formData.append('cookies', cookiesFile.value)
+    }
+
+    if (userAgent.value.trim()) {
+      formData.append('user_agent', userAgent.value.trim())
     }
 
     formData.append('source_lang', sourceLang.value)
@@ -278,6 +293,42 @@ async function submitJob() {
               name="subtitles_already_translated"
             />
           </div>
+        </div>
+
+        <!-- Optional YouTube cookies (Netscape format) -->
+        <div class="space-y-1.5">
+          <label for="cookies_file" class="block text-sm font-medium text-gray-200">
+            Cookies YouTube (optionnel — fichier .txt au format Netscape)
+          </label>
+          <input
+            id="cookies_file"
+            name="cookies"
+            type="file"
+            accept=".txt"
+            class="block w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-300 file:mr-4 file:rounded-md file:border-0 file:bg-gray-700 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-gray-600"
+            @change="onCookiesSelected"
+          >
+          <p class="text-xs text-gray-400">
+            À fournir si YouTube renvoie une erreur 403. Exportez vos cookies au format Netscape (ex. avec l'extension "Get cookies.txt LOCALLY").
+          </p>
+        </div>
+
+        <!-- Optional User-Agent for yt-dlp -->
+        <div class="space-y-1.5">
+          <label for="user_agent" class="block text-sm font-medium text-gray-200">
+            User-Agent navigateur (optionnel — pour éviter le 403)
+          </label>
+          <UInput
+            id="user_agent"
+            v-model="userAgent"
+            name="user_agent"
+            type="text"
+            placeholder="Mozilla/5.0 (X11; Linux x86_64) ..."
+            class="w-full"
+          />
+          <p class="text-xs text-gray-400">
+            Copiez le User-Agent complet de votre navigateur (about:support / chrome://version) pour accompagner les cookies.
+          </p>
         </div>
 
         <!-- Languages & Translation Engine -->

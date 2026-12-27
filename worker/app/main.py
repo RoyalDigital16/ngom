@@ -23,6 +23,8 @@ class AnalyzeRequest(BaseModel):
     source_url: Optional[str] = None
     video_path: Optional[str] = None
     subtitle_path: Optional[str] = None
+    cookies_path: Optional[str] = None
+    user_agent: Optional[str] = None
     source_lang: str = "auto"
     target_lang: str = "fr"
     translation_provider: str = "local"
@@ -72,6 +74,8 @@ def analyze(req: AnalyzeRequest):
             source_url=req.source_url,
             video_path=req.video_path,
             subtitle_path=req.subtitle_path,
+            cookies_path=req.cookies_path,
+            user_agent=req.user_agent,
         )
         vocals_wav, _accompaniment_wav = separate_vocals_and_music(job_dir, audio_wav)
         speakers, segments = transcribe_and_diarize(
