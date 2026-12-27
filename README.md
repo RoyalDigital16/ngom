@@ -7,11 +7,11 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
 - **Frontend (`frontend/`)** : Nuxt 4 + Nuxt UI 4 (upload / URL YouTube, sous-titres optionnels, Studio d'édition des timecodes & voix).
 - **API & Orchestrateur (`api/`)** : Rust (`Axum`) — gestion des tâches, streaming des médias et orchestration.
 - **Worker IA CPU (`worker/`)** : Python (`FastAPI`) :
-  - Ingestion vidéo & sous-titres : `yt-dlp`, `ffmpeg`, `pysrt`, `webvtt-py`
+  - Ingestion vidéo & sous-titres : `yt-dlp` (avec support cookies Netscape `.txt`, `User-Agent` et runtime Node), `ffmpeg`, `pysrt`, `webvtt-py`
   - Séparation voix / musique : `Demucs` (`htdemucs`, CPU)
-  - Transcription & Diarisation : `faster-whisper` (`int8` CPU) + `pyannote.audio` (avec `HF_TOKEN` statique ou dynamique, sinon fallback acoustique sans token)
+  - Transcription & Diarisation : `faster-whisper` (`int8` CPU, avec shim de compatibilité PyAV) + `pyannote.audio` (avec `HF_TOKEN` statique ou dynamique, sinon fallback acoustique sans token)
   - Traduction configurable : **Local / Compatible OpenAI** (Ollama, vLLM, LM Studio avec ou sans clé API), **OpenRouter**, **Gemini**, **OpenAI**, **DeepL**
-  - Clonage vocal & TTS avec normalisation phonétique (`num2words`, `phonemizer`, lexique, `[[mot|phonétique]]`, `ipa:...`) : **NeuTTS** (`neuphonic/neutts-mini-1` sur CPU) et **Kokoro ONNX**
+  - Clonage vocal & TTS avec normalisation phonétique (`num2words`, `phonemizer`, lexique, `[[mot|phonétique]]`, `ipa:...`) : **NeuTTS** (`NeuTTSMini` / `neuphonic/neutts-mini-1` sur CPU avec enregistrement de voix) et **Kokoro ONNX** (cache par défaut dans `~/.cache/kokoro`)
   - Alignement & Mixage : `pyrubberband` (time-stretching sans changer le pitch), audio ducking & `ffmpeg`
 
 ## Démarrage rapide avec Docker
@@ -21,7 +21,7 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
    cp .env.example .env
    ```
 2. Configurer le moteur de traduction dans `.env` (`TRANSLATION_PROVIDER=local`, `openrouter`, `gemini`, `openai` ou `deepl`), ainsi que les options facultatives (`HF_TOKEN`, `OPENROUTER_API_KEY`, `LOCAL_LLM_API_KEY`, `PRONUNCIATION_LEXICON_PATH`).
-   > Tous ces paramètres (URL LLM, modèle, clé API, `HF_TOKEN`, lexique phonétique) peuvent aussi être saisis **après déploiement** directement dans la fenêtre **Paramètres** de l'interface web, par tâche et sans redémarrer les conteneurs.
+   > Tous ces paramètres (URL LLM, modèle, clé API, `HF_TOKEN`, lexique phonétique, `User-Agent`) peuvent aussi être saisis **après déploiement** directement dans la fenêtre **Paramètres** de l'interface web (sauvegardés localement dans le navigateur via `localStorage`), sans redémarrer les conteneurs. Un bouton **Télécharger les modèles** (`POST /api/setup/warmup`) permet également de précharger Whisper et Kokoro avant le premier rendu, et un champ **Cookies YouTube** (`.txt` Netscape) est disponible en cas d'erreur 403.
 3. Lancer les services :
    - **Avec LLM local (Ollama dans Docker — décommenter `ollama` dans `docker-compose.yml`)** :
      ```bash
@@ -44,7 +44,7 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
 Si vous souhaitez tester chaque service directement sur votre machine après téléchargement :
 
 ### Prérequis système
-- **Python 3.11+**, **Rust (cargo)**, **Node.js 22+** (avec `npm`)
+- **Python 3.12** (recommandé ; Python 3.15 n'a pas de wheel `onnxruntime` pour `faster-whisper`), **Rust (cargo)**, **Node.js 22+** (avec `npm`)
 - Outils audio/système : `ffmpeg`, `espeak-ng`, `rubberband-cli` (et `redis-server` optionnel)
 
 ### 1. Lancer les tests unitaires

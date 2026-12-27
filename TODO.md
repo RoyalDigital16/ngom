@@ -11,18 +11,22 @@ Ce document suit l'avancement des tâches pour finaliser et industrialiser le pr
 ## 2. Pipeline IA & Audio (`worker/`)
 - [x] Ajouter un fallback de diarisation acoustique sans token HuggingFace (clustering spectral `numpy` sur `vocals.wav`) lorsque `HF_TOKEN` n'est pas configuré.
 - [x] Permettre la sélection dynamique du variant NeuTTS (`neutts-mini-1`, `neutts-nano`, `neutts-air`) depuis l'interface ou la config.
+- [x] Migrer vers `NeuTTSMini` avec enregistrement des voix (`add_voice`) et fréquence d'échantillonnage dynamique (`engine.sample_rate`), et utiliser des chemins de cache Kokoro relatifs à `$HOME` (`~/.cache/kokoro`).
 - [x] Ajouter la régénération d'un seul segment TTS (`POST /regenerate_segment`) sans relancer tout le doublage.
 - [x] Supporter le lissage des transitions audio (fade-in / fade-out de 20 ms) et le mixage streaming basse RAM.
 - [x] Ajouter la normalisation phonétique TTS (`num2words`, `phonemizer`, lexique des anglicismes/sigles, balises `[[mot|phonétique]]` et `ipa:...`) pour **NeuTTS** et **Kokoro**.
+- [x] Fiabiliser `yt-dlp` et `demucs` (fallback `python -m`, support `--cookies` / `--user-agent` / `--js-runtimes node`), ajouter le shim PyAV (`metadata_errors`) pour `faster-whisper` et l'endpoint `POST /warmup`.
 
 ## 3. API & Orchestration (`api/`)
 - [x] Connecter `redis` dans l'API Rust (`MultiplexedConnection` + `HSET`/`HGETALL`/`HDEL`) avec fallback disque `job.json`.
 - [x] Remplacer le polling côté frontend par des événements temps réel (**SSE** `/api/jobs/:id/events`) pour suivre la progression en direct.
 - [x] Ajouter la configuration dynamique des clés API / URL Ollama par requête sans redémarrer les conteneurs ni persister les secrets sur disque.
 - [x] Relayer `phonetic_text` par segment et `pronunciation_lexicon` global entre l'UI, l'API Rust et le worker.
+- [x] Relayer les cookies YouTube (`.txt` Netscape) et le `user_agent` sur `POST /api/jobs` et exposer `POST /api/setup/warmup`.
 
 ## 4. Frontend Nuxt 4 + Nuxt UI 4 (`frontend/`)
 - [x] Ajouter une fenêtre de **Paramètres** (`UModal`) pour configurer les options audio (`max_speedup_ratio`, `ducking_db`), les surcharges API/Ollama et le lexique phonétique TTS.
+- [x] Persister les réglages du formulaire et de la modale Paramètres dans `localStorage` (`ngom_form_settings`), ajouter le bouton **Télécharger les modèles** (`/api/setup/warmup`) ainsi que les champs cookies YouTube / `User-Agent`.
 - [x] Améliorer le Studio avec synchronisation au clic entre le lecteur vidéo et les timecodes de la timeline, et édition phonétique par segment.
 - [x] Ajouter le téléchargement de la piste audio seule (`.wav`).
 - [x] Ajouter l'option de sous-titres incrustés (*hardsubs* via `ffmpeg`).
