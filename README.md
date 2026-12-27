@@ -32,6 +32,7 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
      docker compose pull
      docker compose up -d
      ```
+     *(Pour utiliser l'image autonome **`devmaster2023/ngom-worker:full`** qui embarque déjà les modèles `faster-whisper`, `Kokoro ONNX`, `NeuTTSMini` et `Demucs` sans Ollama, remplacez le tag `:latest` du service `worker` par `:full` ou définissez `WORKER_IMAGE_TAG=full`.)*
    - **Ou en recompilant localement (avec LLM local Ollama : décommenter `ollama` dans `docker-compose.yml`)** :
      ```bash
      docker compose up --build -d
@@ -41,6 +42,7 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
      ```bash
      docker compose up --build -d
      ```
+   > **CI/CD Docker Hub** : le workflow [docker-publish.yml](.github/workflows/docker-publish.yml) reconstruit, teste (`smoke-test`) et publie automatiquement les images sur Docker Hub à chaque push sur `main`, avec sauvegarde `:rollback` et restauration automatique de `:latest` en cas d'échec (configurez les secrets GitHub `DOCKER_USERNAME` et `DOCKER_PASSWORD`).
 4. Ouvrir l'interface web sur [http://localhost:3000](http://localhost:3000).
 5. (Optionnel) Lancer le test d'intégration bout-en-bout une fois les conteneurs démarrés :
    ```bash

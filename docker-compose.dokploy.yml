@@ -173,27 +173,10 @@ services:
       - "traefik.http.routers.ngom-frontend.tls.certResolver=letsencrypt"
       - "traefik.http.services.ngom-frontend.loadbalancer.server.port=3000"
 
-  # ---------------------------------------------------------------------------
-  # Optionnel : LLM 100% local avec Ollama (Alpine) + Llama 3.2 3B (CPU)
-  # Décommenter ce bloc (ainsi que ollama_data dans volumes:) pour activer :
-  # ---------------------------------------------------------------------------
-  # ollama:
-  #   image: alpine/ollama:latest
-  #   restart: unless-stopped
-  #   volumes:
-  #     - ollama_data:/root/.ollama
-  #   expose:
-  #     - "11434"
-  #   networks:
-  #     - ngom-internal
-  #   # Après déploiement, télécharger le modèle :
-  #   # docker compose exec ollama ollama pull llama3.2:3b
-
 volumes:
   media_data:
   model_cache:
   redis_data:
-  # ollama_data:
 
 networks:
   ngom-internal:
