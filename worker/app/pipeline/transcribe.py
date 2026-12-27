@@ -4,6 +4,18 @@ from typing import Optional
 
 import soundfile as sf
 import numpy as np
+
+# Compatibility shim: some PyAV builds do not accept metadata_errors kwarg used by faster-whisper.
+try:
+    import av
+    _av_open = av.open
+    def _av_open_compat(*args, **kwargs):
+        kwargs.pop("metadata_errors", None)
+        return _av_open(*args, **kwargs)
+    av.open = _av_open_compat
+except Exception:
+    pass
+
 from faster_whisper import WhisperModel
 
 from app.config import settings
