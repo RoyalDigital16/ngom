@@ -447,7 +447,7 @@ pub async fn regenerate_segment(
         pronunciation_lexicon: job.pronunciation_lexicon.clone(),
     };
 
-    let url = format!("{}/regenerate_segment", state.config.worker_url);
+    let url = format!("{}/regenerate_segment", state.next_worker_url());
     let resp = state
         .http
         .post(&url)
@@ -550,7 +550,7 @@ pub async fn warmup(
     State(state): State<AppState>,
     body: Option<Json<serde_json::Value>>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let url = format!("{}/warmup", state.config.worker_url);
+    let url = format!("{}/warmup", state.next_worker_url());
     let mut req = state.http.post(&url).timeout(Duration::from_secs(600));
     if let Some(Json(payload)) = body {
         req = req.json(&payload);
@@ -565,4 +565,32 @@ pub async fn warmup(
         return Err((StatusCode::BAD_GATEWAY, text));
     }
     Ok((StatusCode::OK, text))
+}
+
+pub async fn get_settings(State(state): State<AppState>) -> impl IntoResponse {
+    let settings = if let Some(ref store) = state.sqlite {
+        store.get_settings().await.unwrap_or_else(|| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
+    Json(settings)
+}
+
+pub async fn save_settings(
+    State(state): State<AppState>,
+    Json(mut payload): Json<serde_json::Value>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    if let Some(obj) = payload.as_object_mut() {
+        obj.remove("translationApiKey");
+        obj.remove("hfToken");
+        obj.remove("api_key");
+        obj.remove("hf_token");
+    }
+    if let Some(ref store) = state.sqlite {
+        store
+            .save_settings(payload.clone())
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    }
+    Ok(Json(payload))
 }

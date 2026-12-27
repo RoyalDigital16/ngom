@@ -50,6 +50,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/jobs/:id/render", post(routes::trigger_render))
         .route("/api/jobs/:id/media/*path", get(routes::serve_media))
         .route("/api/setup/warmup", post(routes::warmup))
+        .route(
+            "/api/settings",
+            get(routes::get_settings).put(routes::save_settings),
+        )
         // Allow large video uploads (up to 2 GB)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
         .layer(cors)

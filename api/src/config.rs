@@ -6,7 +6,8 @@ pub struct AppConfig {
     pub port: u16,
     pub media_dir: PathBuf,
     pub sqlite_path: PathBuf,
-    pub worker_url: String,
+    pub worker_urls: Vec<String>,
+    pub max_concurrent_jobs: usize,
     pub redis_url: Option<String>,
     pub default_translation_provider: String,
 }
@@ -21,6 +22,23 @@ impl AppConfig {
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| media_dir.join("ngom.db"));
+        let fallback_worker = env::var("WORKER_URL")
+            .unwrap_or_else(|_| "http://localhost:8000".to_string());
+        let worker_urls: Vec<String> = env::var("WORKER_URLS")
+            .ok()
+            .map(|raw| {
+                raw.split(',')
+                    .map(|s| s.trim().trim_end_matches('/').to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec![fallback_worker.trim_end_matches('/').to_string()]);
+        let max_concurrent_jobs = env::var("MAX_CONCURRENT_JOBS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| worker_urls.len().max(1));
         Self {
             port: env::var("PORT")
                 .ok()
@@ -28,8 +46,8 @@ impl AppConfig {
                 .unwrap_or(8080),
             media_dir,
             sqlite_path,
-            worker_url: env::var("WORKER_URL")
-                .unwrap_or_else(|_| "http://localhost:8000".to_string()),
+            worker_urls,
+            max_concurrent_jobs,
             redis_url: env::var("REDIS_URL").ok().filter(|s| !s.trim().is_empty()),
             default_translation_provider: env::var("TRANSLATION_PROVIDER")
                 .unwrap_or_else(|_| "local".to_string()),

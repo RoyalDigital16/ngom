@@ -1,4 +1,5 @@
 import logging
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -22,22 +23,24 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 _whisper_instance: Optional[WhisperModel] = None
+_whisper_lock = threading.Lock()
 
 
 def get_whisper() -> WhisperModel:
     global _whisper_instance
-    if _whisper_instance is None:
-        logger.info(
-            "Loading faster-whisper model=%s compute_type=%s on CPU",
-            settings.whisper_model,
-            settings.whisper_compute_type,
-        )
-        _whisper_instance = WhisperModel(
-            settings.whisper_model,
-            device="cpu",
-            compute_type=settings.whisper_compute_type,
-        )
-    return _whisper_instance
+    with _whisper_lock:
+        if _whisper_instance is None:
+            logger.info(
+                "Loading faster-whisper model=%s compute_type=%s on CPU",
+                settings.whisper_model,
+                settings.whisper_compute_type,
+            )
+            _whisper_instance = WhisperModel(
+                settings.whisper_model,
+                device="cpu",
+                compute_type=settings.whisper_compute_type,
+            )
+        return _whisper_instance
 
 
 def transcribe_and_diarize(
@@ -58,25 +61,26 @@ def transcribe_and_diarize(
     else:
         model = get_whisper()
         lang_arg = None if source_lang == "auto" else source_lang
-        raw_segments, info = model.transcribe(
-            str(vocals_wav),
-            language=lang_arg,
-            vad_filter=True,
-            word_timestamps=True,
-            hallucination_silence_threshold=2.0,
-        )
         segments = []
-        for idx, seg in enumerate(raw_segments):
-            text = seg.text.strip()
-            if not text:
-                continue
-            segments.append({
-                "id": idx,
-                "start": round(float(seg.start), 3),
-                "end": round(float(seg.end), 3),
-                "speaker_id": "SPEAKER_00",
-                "original_text": text,
-            })
+        with _whisper_lock:
+            raw_segments, info = model.transcribe(
+                str(vocals_wav),
+                language=lang_arg,
+                vad_filter=True,
+                word_timestamps=True,
+                hallucination_silence_threshold=2.0,
+            )
+            for idx, seg in enumerate(raw_segments):
+                text = seg.text.strip()
+                if not text:
+                    continue
+                segments.append({
+                    "id": idx,
+                    "start": round(float(seg.start), 3),
+                    "end": round(float(seg.end), 3),
+                    "speaker_id": "SPEAKER_00",
+                    "original_text": text,
+                })
 
     # Speaker diarization (pyannote if HF_TOKEN is set, otherwise lightweight acoustic clustering)
     diarize_turns = _run_diarization(vocals_wav, hf_token=hf_token)

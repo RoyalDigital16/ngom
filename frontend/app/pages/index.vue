@@ -100,42 +100,63 @@ onMounted(() => {
   loadSettings()
 })
 
-function loadSettings() {
-  if (!import.meta.client) return
-  try {
-    const raw = localStorage.getItem('ngom_form_settings')
-    if (!raw) return
-    const d = JSON.parse(raw)
-    if (d.sourceMode) sourceMode.value = d.sourceMode
-    if (typeof d.sourceUrl === 'string') sourceUrl.value = d.sourceUrl
-    if (d.sourceLang) sourceLang.value = d.sourceLang
-    if (d.targetLang) targetLang.value = d.targetLang
-    if (d.translationProvider) translationProvider.value = d.translationProvider
-    if (d.ttsEngine) ttsEngine.value = d.ttsEngine
-    if (d.neuttsModel) neuttsModel.value = d.neuttsModel
-    if (d.kokoroVoice) kokoroVoice.value = d.kokoroVoice
-    if (typeof d.subtitlesAlreadyTranslated === 'boolean') subtitlesAlreadyTranslated.value = d.subtitlesAlreadyTranslated
-    if (typeof d.burnSubtitles === 'boolean') burnSubtitles.value = d.burnSubtitles
-    if (typeof d.autoRender === 'boolean') autoRender.value = d.autoRender
-    if (typeof d.maxSpeedupRatio === 'number') maxSpeedupRatio.value = d.maxSpeedupRatio
-    if (typeof d.duckingDb === 'number') duckingDb.value = d.duckingDb
-    if (typeof d.llmBaseUrl === 'string') llmBaseUrl.value = d.llmBaseUrl
-    if (typeof d.llmModel === 'string') llmModel.value = d.llmModel
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let isHydratingSettings = false
+
+function applySettingsObject(d: Record<string, unknown>, includeSecrets: boolean) {
+  if (typeof d.sourceMode === 'string') sourceMode.value = d.sourceMode as 'url' | 'file'
+  if (typeof d.sourceUrl === 'string') sourceUrl.value = d.sourceUrl
+  if (typeof d.sourceLang === 'string') sourceLang.value = d.sourceLang
+  if (typeof d.targetLang === 'string') targetLang.value = d.targetLang
+  if (typeof d.translationProvider === 'string') translationProvider.value = d.translationProvider
+  if (typeof d.ttsEngine === 'string') ttsEngine.value = d.ttsEngine
+  if (typeof d.neuttsModel === 'string') neuttsModel.value = d.neuttsModel
+  if (typeof d.kokoroVoice === 'string') kokoroVoice.value = d.kokoroVoice
+  if (typeof d.subtitlesAlreadyTranslated === 'boolean') subtitlesAlreadyTranslated.value = d.subtitlesAlreadyTranslated
+  if (typeof d.burnSubtitles === 'boolean') burnSubtitles.value = d.burnSubtitles
+  if (typeof d.autoRender === 'boolean') autoRender.value = d.autoRender
+  if (typeof d.maxSpeedupRatio === 'number') maxSpeedupRatio.value = d.maxSpeedupRatio
+  if (typeof d.duckingDb === 'number') duckingDb.value = d.duckingDb
+  if (typeof d.llmBaseUrl === 'string') llmBaseUrl.value = d.llmBaseUrl
+  if (typeof d.llmModel === 'string') llmModel.value = d.llmModel
+  if (typeof d.pronunciationLexiconText === 'string') pronunciationLexiconText.value = d.pronunciationLexiconText
+  if (typeof d.userAgent === 'string') userAgent.value = d.userAgent
+  if (includeSecrets) {
     if (typeof d.rememberSecrets === 'boolean') rememberSecrets.value = d.rememberSecrets
     if (d.rememberSecrets) {
       if (typeof d.translationApiKey === 'string') translationApiKey.value = d.translationApiKey
       if (typeof d.hfToken === 'string') hfToken.value = d.hfToken
     }
-    if (typeof d.pronunciationLexiconText === 'string') pronunciationLexiconText.value = d.pronunciationLexiconText
-    if (typeof d.userAgent === 'string') userAgent.value = d.userAgent
+  }
+}
+
+async function loadSettings() {
+  if (!import.meta.client) return
+  isHydratingSettings = true
+  try {
+    try {
+      const remote = await $fetch<Record<string, unknown>>(`${config.public.apiBase}/api/settings`)
+      if (remote && Object.keys(remote).length > 0) {
+        applySettingsObject(remote, false)
+      }
+    } catch {
+      // Fallback to localStorage if API is unavailable
+    }
+    const raw = localStorage.getItem('ngom_form_settings')
+    if (raw) {
+      const local = JSON.parse(raw) as Record<string, unknown>
+      applySettingsObject(local, true)
+    }
   } catch {
     // ignore corrupted storage
+  } finally {
+    isHydratingSettings = false
   }
 }
 
 function saveSettings() {
-  if (!import.meta.client) return
-  const data = {
+  if (!import.meta.client || isHydratingSettings) return
+  const publicPrefs = {
     sourceMode: sourceMode.value,
     sourceUrl: sourceUrl.value,
     sourceLang: sourceLang.value,
@@ -151,20 +172,32 @@ function saveSettings() {
     duckingDb: duckingDb.value,
     llmBaseUrl: llmBaseUrl.value,
     llmModel: llmModel.value,
-    rememberSecrets: rememberSecrets.value,
-    translationApiKey: rememberSecrets.value ? translationApiKey.value : '',
-    hfToken: rememberSecrets.value ? hfToken.value : '',
     pronunciationLexiconText: pronunciationLexiconText.value,
     userAgent: userAgent.value,
   }
+  const localData = {
+    ...publicPrefs,
+    rememberSecrets: rememberSecrets.value,
+    translationApiKey: rememberSecrets.value ? translationApiKey.value : '',
+    hfToken: rememberSecrets.value ? hfToken.value : '',
+  }
   try {
-    localStorage.setItem('ngom_form_settings', JSON.stringify(data))
+    localStorage.setItem('ngom_form_settings', JSON.stringify(localData))
   } catch {
     // ignore quota errors
   }
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    $fetch(`${config.public.apiBase}/api/settings`, {
+      method: 'PUT',
+      body: publicPrefs,
+    }).catch(() => {
+      // ignore background save errors
+    })
+  }, 400)
 }
 
-function resetLocalSettings() {
+async function resetLocalSettings() {
   if (import.meta.client) {
     localStorage.removeItem('ngom_form_settings')
   }
@@ -175,6 +208,14 @@ function resetLocalSettings() {
   pronunciationLexiconText.value = ''
   userAgent.value = ''
   rememberSecrets.value = false
+  try {
+    await $fetch(`${config.public.apiBase}/api/settings`, {
+      method: 'PUT',
+      body: {},
+    })
+  } catch {
+    // ignore
+  }
 }
 
 watch(

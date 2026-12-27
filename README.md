@@ -21,7 +21,11 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
    cp .env.example .env
    ```
 2. Configurer le moteur de traduction dans `.env` (`TRANSLATION_PROVIDER=local`, `openrouter`, `gemini`, `openai` ou `deepl`), ainsi que les options facultatives (`HF_TOKEN`, `OPENROUTER_API_KEY`, `LOCAL_LLM_API_KEY`, `PRONUNCIATION_LEXICON_PATH`).
-   > Tous ces paramètres (URL LLM, modèle, clé API, `HF_TOKEN`, lexique phonétique, `User-Agent`) peuvent aussi être saisis **après déploiement** directement dans la fenêtre **Paramètres** de l'interface web (sauvegardés localement dans le navigateur via `localStorage`), sans redémarrer les conteneurs. Un bouton **Télécharger les modèles** (`POST /api/setup/warmup`) permet également de précharger Whisper et Kokoro avant le premier rendu, et un champ **Cookies YouTube** (`.txt` Netscape) est disponible en cas d'erreur 403.
+   > Tous ces paramètres (URL LLM, modèle, lexique phonétique, `User-Agent`, options audio) peuvent aussi être saisis **après déploiement** directement dans la fenêtre **Paramètres** de l'interface web : ils sont sauvegardés dans **SQLite** (`GET/PUT /api/settings`, dans `<MEDIA_DIR>/ngom.db`), sans redémarrer les conteneurs (les clés API restent optionnelles en navigateur ou via `.env`). Un bouton **Télécharger les modèles** (`POST /api/setup/warmup`) permet également de précharger Whisper + le moteur TTS sélectionné, et un champ **Cookies YouTube** (`.txt` Netscape) est disponible en cas d'erreur 403.
+   >
+   > **Transcriptions en parallèle** :
+   > - Sur une seule machine : augmentez `MAX_CONCURRENT_JOBS=2` et `WORKER_CONCURRENCY=2` (processus `uvicorn` parallèles avec verrous thread-safe sur les modèles).
+   > - Multi-workers : définissez `WORKER_URLS=http://worker-1:8000,http://worker-2:8000` et `MAX_CONCURRENT_JOBS=2` pour répartir les tâches en round-robin (les tâches excédentaires restent en file d'attente `queued`).
 3. Lancer les services :
    - **Avec LLM local (Ollama dans Docker — décommenter `ollama` dans `docker-compose.yml`)** :
      ```bash

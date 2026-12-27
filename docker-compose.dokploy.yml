@@ -28,6 +28,7 @@ services:
     restart: unless-stopped
     environment:
       - MEDIA_DIR=/data/media
+      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-1}
       - OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}
       - MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
       - TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER:-local}
@@ -88,7 +89,10 @@ services:
     environment:
       - PORT=8080
       - MEDIA_DIR=/data/media
+      - SQLITE_PATH=${SQLITE_PATH:-/data/media/ngom.db}
       - WORKER_URL=http://worker:8000
+      - WORKER_URLS=${WORKER_URLS:-http://worker:8000}
+      - MAX_CONCURRENT_JOBS=${MAX_CONCURRENT_JOBS:-1}
       - REDIS_URL=redis://redis:6379
       - TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER:-local}
     volumes:

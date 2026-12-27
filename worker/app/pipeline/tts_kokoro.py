@@ -1,4 +1,5 @@
 import logging
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -10,6 +11,7 @@ from app.pipeline.phonetics import resolve_segment_tts_input
 
 logger = logging.getLogger(__name__)
 _kokoro_engine = None
+_kokoro_lock = threading.Lock()
 
 _KOKORO_MODEL_URL = (
     "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
@@ -48,15 +50,16 @@ def _ensure_kokoro_files() -> tuple[Path, Path]:
 
 def get_kokoro_engine():
     global _kokoro_engine
-    if _kokoro_engine is not None:
+    with _kokoro_lock:
+        if _kokoro_engine is not None:
+            return _kokoro_engine
+
+        from kokoro_onnx import Kokoro
+
+        model_path, voices_path = _ensure_kokoro_files()
+        logger.info("Loading Kokoro ONNX model=%s on CPU...", model_path)
+        _kokoro_engine = Kokoro(str(model_path), str(voices_path))
         return _kokoro_engine
-
-    from kokoro_onnx import Kokoro
-
-    model_path, voices_path = _ensure_kokoro_files()
-    logger.info("Loading Kokoro ONNX model=%s on CPU...", model_path)
-    _kokoro_engine = Kokoro(str(model_path), str(voices_path))
-    return _kokoro_engine
 
 
 def synthesize_segments_with_kokoro(

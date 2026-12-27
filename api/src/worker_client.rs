@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use chrono::Utc;
 use redis::aio::MultiplexedConnection;
 use tokio::fs;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, RwLock, Semaphore};
 use tracing::{error, info, warn};
 
 use crate::config::AppConfig;
@@ -25,6 +26,8 @@ pub struct AppState {
     pub events_tx: broadcast::Sender<DubbingJob>,
     pub redis_conn: Option<MultiplexedConnection>,
     pub sqlite: Option<SqliteStore>,
+    pub job_semaphore: Arc<Semaphore>,
+    pub worker_rr: Arc<AtomicUsize>,
 }
 
 impl AppState {
@@ -90,8 +93,14 @@ impl AppState {
             None
         };
 
-        info!("Loaded {} existing dubbing job(s)", jobs.len());
+        info!(
+            "Loaded {} existing dubbing job(s); max_concurrent_jobs={}, workers={:?}",
+            jobs.len(),
+            config.max_concurrent_jobs,
+            config.worker_urls
+        );
         let (events_tx, _) = broadcast::channel(128);
+        let max_concurrent = config.max_concurrent_jobs.max(1);
         Self {
             config,
             jobs: Arc::new(RwLock::new(jobs)),
@@ -99,7 +108,14 @@ impl AppState {
             events_tx,
             redis_conn,
             sqlite,
+            job_semaphore: Arc::new(Semaphore::new(max_concurrent)),
+            worker_rr: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    pub fn next_worker_url(&self) -> &str {
+        let idx = self.worker_rr.fetch_add(1, Ordering::Relaxed);
+        &self.config.worker_urls[idx % self.config.worker_urls.len()]
     }
 
     async fn load_jobs_from_disk(media_dir: &Path) -> HashMap<String, DubbingJob> {
@@ -200,6 +216,19 @@ pub async fn run_analyze_pipeline(
     req: WorkerAnalyzeRequest,
     auto_render: bool,
 ) {
+    if state.job_semaphore.available_permits() == 0 {
+        state
+            .update_job(&job_id, |job| {
+                job.status = JobStatus::Queued;
+                job.progress = 5;
+                job.current_step =
+                    "En file d'attente (autre transcription en cours)...".to_string();
+            })
+            .await;
+    }
+
+    let permit = state.job_semaphore.clone().acquire_owned().await.ok();
+
     state
         .update_job(&job_id, |job| {
             job.status = JobStatus::Ingesting;
@@ -209,10 +238,12 @@ pub async fn run_analyze_pipeline(
         })
         .await;
 
-    let analyze_url = format!("{}/analyze", state.config.worker_url);
+    let worker_base = state.next_worker_url().to_string();
+    let analyze_url = format!("{}/analyze", worker_base);
     info!("Dispatching analyze request for job {} to {}", job_id, analyze_url);
 
     let res = state.http.post(&analyze_url).json(&req).send().await;
+    drop(permit);
 
     match res {
         Ok(resp) if resp.status().is_success() => {
@@ -316,6 +347,8 @@ pub async fn run_synthesize_pipeline(
     job_id: String,
     req: WorkerSynthesizeRequest,
 ) {
+    let permit = state.job_semaphore.clone().acquire_owned().await.ok();
+
     state
         .update_job(&job_id, |job| {
             job.status = JobStatus::Synthesizing;
@@ -324,10 +357,12 @@ pub async fn run_synthesize_pipeline(
         })
         .await;
 
-    let synth_url = format!("{}/synthesize", state.config.worker_url);
+    let worker_base = state.next_worker_url().to_string();
+    let synth_url = format!("{}/synthesize", worker_base);
     info!("Dispatching synthesize request for job {} to {}", job_id, synth_url);
 
     let res = state.http.post(&synth_url).json(&req).send().await;
+    drop(permit);
 
     match res {
         Ok(resp) if resp.status().is_success() => {

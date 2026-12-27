@@ -33,11 +33,49 @@ impl SqliteStore {
                 data_json TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at DESC);
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             ",
         )?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub async fn get_settings(&self) -> Option<serde_json::Value> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let guard = conn.lock().ok()?;
+            let mut stmt = guard
+                .prepare("SELECT value_json FROM settings WHERE key = 'ui_preferences'")
+                .ok()?;
+            let raw: String = stmt.query_row([], |row| row.get(0)).ok()?;
+            serde_json::from_str::<serde_json::Value>(&raw).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    pub async fn save_settings(&self, value: serde_json::Value) -> Result<(), String> {
+        let conn = self.conn.clone();
+        let raw = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+        tokio::task::spawn_blocking(move || {
+            let guard = conn.lock().map_err(|e| e.to_string())?;
+            guard
+                .execute(
+                    "INSERT OR REPLACE INTO settings (key, value_json, updated_at) VALUES ('ui_preferences', ?1, ?2)",
+                    params![raw, now],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     pub async fn load_all(&self) -> HashMap<String, DubbingJob> {
