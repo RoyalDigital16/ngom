@@ -123,11 +123,19 @@ pub async fn run_analyze_pipeline(
                 Ok(data) => {
                     let speakers = data.speakers.clone();
                     let segments = data.segments.clone();
-                    let (target_lang, max_speedup_ratio, ducking_db) = {
+                    let (target_lang, tts_engine, kokoro_voice, max_speedup_ratio, ducking_db) = {
                         let jobs = state.jobs.read().await;
                         jobs.get(&job_id)
-                            .map(|j| (j.target_lang.clone(), j.max_speedup_ratio, j.ducking_db))
-                            .unwrap_or_else(|| ("fr".to_string(), None, None))
+                            .map(|j| {
+                                (
+                                    j.target_lang.clone(),
+                                    j.tts_engine.clone(),
+                                    j.kokoro_voice.clone(),
+                                    j.max_speedup_ratio,
+                                    j.ducking_db,
+                                )
+                            })
+                            .unwrap_or_else(|| ("fr".to_string(), None, None, None, None))
                     };
 
                     state
@@ -149,6 +157,8 @@ pub async fn run_analyze_pipeline(
                             target_lang,
                             speakers,
                             segments,
+                            tts_engine,
+                            kokoro_voice,
                             max_speedup_ratio,
                             ducking_db,
                         };

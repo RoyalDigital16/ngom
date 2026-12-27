@@ -10,6 +10,7 @@ from app.pipeline.ingest import ingest_media
 from app.pipeline.separate import separate_vocals_and_music
 from app.pipeline.transcribe import transcribe_and_diarize
 from app.pipeline.translate import translate_segments
+from app.pipeline.tts_kokoro import synthesize_segments_with_kokoro
 from app.pipeline.tts_neutts import synthesize_segments_with_neutts
 from app.pipeline.mix import time_stretch_and_mix
 
@@ -25,6 +26,7 @@ class AnalyzeRequest(BaseModel):
     source_lang: str = "auto"
     target_lang: str = "fr"
     translation_provider: str = "local"
+    subtitles_already_translated: bool = False
 
 
 class SynthesizeRequest(BaseModel):
@@ -32,14 +34,19 @@ class SynthesizeRequest(BaseModel):
     target_lang: str
     speakers: list[dict]
     segments: list[dict]
+    tts_engine: Optional[str] = None
+    kokoro_voice: Optional[str] = None
     max_speedup_ratio: Optional[float] = None
     ducking_db: Optional[float] = None
 
 
 class RegenerateSegmentRequest(BaseModel):
     job_id: str
+    target_lang: str = "fr"
     speakers: list[dict]
     segment: dict
+    tts_engine: Optional[str] = None
+    kokoro_voice: Optional[str] = None
 
 
 @app.get("/health")
@@ -64,12 +71,16 @@ def analyze(req: AnalyzeRequest):
             source_lang=req.source_lang,
             existing_subtitles=existing_subs,
         )
-        segments = translate_segments(
-            segments=segments,
-            source_lang=req.source_lang,
-            target_lang=req.target_lang,
-            provider=req.translation_provider,
-        )
+        if req.subtitles_already_translated and existing_subs:
+            for seg in segments:
+                seg["translated_text"] = seg["original_text"]
+        else:
+            segments = translate_segments(
+                segments=segments,
+                source_lang=req.source_lang,
+                target_lang=req.target_lang,
+                provider=req.translation_provider,
+            )
         return {
             "speakers": speakers,
             "segments": segments,
@@ -92,11 +103,21 @@ def synthesize(req: SynthesizeRequest):
         if not original_video.exists() or not accompaniment_wav.exists():
             raise FileNotFoundError("Missing analyzed media artifacts for synthesis.")
 
-        synthesize_segments_with_neutts(
-            job_dir=job_dir,
-            speakers=req.speakers,
-            segments=req.segments,
-        )
+        engine = (req.tts_engine or settings.tts_engine).lower().strip()
+        if engine == "kokoro":
+            synthesize_segments_with_kokoro(
+                job_dir=job_dir,
+                segments=req.segments,
+                target_lang=req.target_lang,
+                voice=req.kokoro_voice,
+            )
+        else:
+            synthesize_segments_with_neutts(
+                job_dir=job_dir,
+                speakers=req.speakers,
+                segments=req.segments,
+            )
+
         dubbed_video, mixed_wav, srt_path, updated_segments = time_stretch_and_mix(
             job_dir=job_dir,
             original_video=original_video,
@@ -120,11 +141,21 @@ def synthesize(req: SynthesizeRequest):
 def regenerate_segment(req: RegenerateSegmentRequest):
     job_dir = Path(settings.media_dir) / req.job_id
     try:
-        paths = synthesize_segments_with_neutts(
-            job_dir=job_dir,
-            speakers=req.speakers,
-            segments=[req.segment],
-        )
+        engine = (req.tts_engine or settings.tts_engine).lower().strip()
+        if engine == "kokoro":
+            paths = synthesize_segments_with_kokoro(
+                job_dir=job_dir,
+                segments=[req.segment],
+                target_lang=req.target_lang,
+                voice=req.kokoro_voice,
+            )
+        else:
+            paths = synthesize_segments_with_neutts(
+                job_dir=job_dir,
+                speakers=req.speakers,
+                segments=[req.segment],
+            )
+
         if not paths:
             raise ValueError("Empty text; no audio generated.")
         rel_path = paths[0].relative_to(job_dir).as_posix()

@@ -23,7 +23,11 @@ class Settings:
     whisper_model: str = os.getenv("WHISPER_MODEL", "small")
     whisper_compute_type: str = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
     demucs_model: str = os.getenv("DEMUCS_MODEL", "htdemucs")
+    tts_engine: str = os.getenv("TTS_ENGINE", "neutts")
     neutts_model: str = os.getenv("NEUTTS_MODEL", "neuphonic/neutts-mini-1")
+    kokoro_model_path: str = os.getenv("KOKORO_MODEL_PATH", "/root/.cache/kokoro/kokoro-v1.0.onnx")
+    kokoro_voices_path: str = os.getenv("KOKORO_VOICES_PATH", "/root/.cache/kokoro/voices-v1.0.bin")
+    kokoro_voice: str = os.getenv("KOKORO_VOICE", "ff_siwis")
     hf_token: str = os.getenv("HF_TOKEN", "")
 
     # Audio mixing

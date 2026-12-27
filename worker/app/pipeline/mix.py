@@ -8,6 +8,11 @@ import soundfile as sf
 
 from app.config import settings
 
+# Minimum cue duration (seconds) to avoid time-stretch instability on ultra-short cues
+MIN_CUE_DURATION_SEC = 0.30
+# Stream block size (seconds) so even 10h+ videos use < 50 MB RAM during mixing
+STREAM_BLOCK_SEC = 30
+
 
 def apply_fade(audio: np.ndarray, sr: int, fade_ms: float = 20.0) -> np.ndarray:
     """
@@ -28,6 +33,109 @@ def apply_fade(audio: np.ndarray, sr: int, fade_ms: float = 20.0) -> np.ndarray:
     return out
 
 
+def build_atempo_filter(ratio: float) -> str:
+    """
+    Build an ffmpeg atempo filter chain; ffmpeg's atempo accepts [0.5, 2.0] per stage.
+    """
+    if ratio <= 0:
+        raise ValueError("Speed ratio must be positive.")
+    factors: list[float] = []
+    remaining = float(ratio)
+    while remaining > 2.0:
+        factors.append(2.0)
+        remaining /= 2.0
+    while remaining < 0.5:
+        factors.append(0.5)
+        remaining /= 0.5
+    factors.append(round(remaining, 4))
+    return ",".join(f"atempo={f}" for f in factors)
+
+
+def _stretch_audio(
+    src_path: Path,
+    audio: np.ndarray,
+    sr: int,
+    speed_ratio: float,
+    tmp_out: Path,
+) -> np.ndarray:
+    try:
+        return pyrb.time_stretch(audio, sr, speed_ratio)
+    except Exception:
+        # Fallback to chained ffmpeg atempo if rubberband fails on short/edge audio
+        flt = build_atempo_filter(speed_ratio)
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(src_path), "-filter:a", flt, "-ar", str(sr), str(tmp_out)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        stretched, _ = sf.read(str(tmp_out))
+        return np.mean(stretched, axis=1) if stretched.ndim > 1 else stretched
+
+
+def stream_mix_blocks(
+    accompaniment_wav: Path,
+    mixed_wav: Path,
+    placed_cues: list[tuple[int, int, Path]],
+    ducking_db: float,
+) -> None:
+    """
+    Stream accompaniment_wav in STREAM_BLOCK_SEC chunks, overlay overlapping dubbed cues,
+    apply ducking, and write directly to mixed_wav with bounded O(1) memory.
+    """
+    duck_gain = float(10.0 ** (ducking_db / 20.0))
+
+    with sf.SoundFile(str(accompaniment_wav), mode="r") as bg_file:
+        bg_sr = bg_file.samplerate
+        bg_channels = bg_file.channels
+        total_frames = bg_file.frames
+        block_frames = STREAM_BLOCK_SEC * bg_sr
+
+        with sf.SoundFile(
+            str(mixed_wav),
+            mode="w",
+            samplerate=bg_sr,
+            channels=bg_channels,
+            subtype="PCM_16",
+        ) as out_file:
+            block_start = 0
+            while block_start < total_frames:
+                bg_block = bg_file.read(frames=block_frames, dtype="float32", always_2d=True)
+                n_frames = len(bg_block)
+                if n_frames == 0:
+                    break
+                block_end = block_start + n_frames
+
+                vocals_block = np.zeros(n_frames, dtype=np.float32)
+                duck_block = np.ones(n_frames, dtype=np.float32)
+
+                for cue_start, cue_end, cue_path in placed_cues:
+                    if cue_end <= block_start or cue_start >= block_end:
+                        continue
+                    ov_start = max(block_start, cue_start)
+                    ov_end = min(block_end, cue_end)
+                    read_offset = ov_start - cue_start
+                    read_count = ov_end - ov_start
+
+                    with sf.SoundFile(str(cue_path), mode="r") as cue_f:
+                        cue_f.seek(read_offset)
+                        slice_audio = cue_f.read(frames=read_count, dtype="float32", always_2d=False)
+                        if slice_audio.ndim > 1:
+                            slice_audio = np.mean(slice_audio, axis=1)
+
+                    dst_start = ov_start - block_start
+                    dst_end = dst_start + len(slice_audio)
+                    vocals_block[dst_start:dst_end] += slice_audio
+                    duck_block[dst_start:dst_end] = np.minimum(
+                        duck_block[dst_start:dst_end], duck_gain
+                    )
+
+                mixed_block = bg_block * duck_block[:, np.newaxis] + vocals_block[:, np.newaxis]
+                mixed_block = np.clip(mixed_block, -0.98, 0.98)
+                out_file.write(mixed_block)
+                block_start = block_end
+
+
 def time_stretch_and_mix(
     job_dir: Path,
     original_video: Path,
@@ -37,29 +145,23 @@ def time_stretch_and_mix(
     ducking_db: Optional[float] = None,
 ) -> tuple[Path, Path, Path, list[dict]]:
     """
-    1. Align each synthesized TTS segment to its [start, end] timecode.
-    2. If the synthesized audio is longer than the slot, apply pitch-preserving
-       time-stretching (pyrubberband), capped at max_speedup_ratio.
-    3. Apply 20ms fade-in/out smoothing and mix multi-speaker segments cleanly.
-    4. Mix the dubbed vocal track with the Demucs accompaniment (music/SFX) using ducking.
-    5. Mux the final mixed audio back onto the original video with ffmpeg.
-    6. Export translated .srt subtitles.
-    Returns: (dubbed_video_path, mixed_wav_path, srt_path, updated_segments)
+    1. Enforce minimum cue duration (0.30s) and align each cue to [start, end].
+    2. Time-stretch cues exceeding their slot (pyrubberband + ffmpeg atempo fallback).
+    3. Apply 20ms fade-in/out smoothing and save ready cues.
+    4. Stream-mix vocals + accompaniment in 30s blocks (low RAM for 10h+ videos).
+    5. Mux final audio onto original video and export translated .srt.
     """
     tts_dir = job_dir / "tts"
-    bg_audio, bg_sr = sf.read(str(accompaniment_wav))
-    if bg_audio.ndim == 1:
-        bg_audio = np.stack([bg_audio, bg_audio], axis=1)
+    with sf.SoundFile(str(accompaniment_wav), mode="r") as bg_info:
+        bg_sr = bg_info.samplerate
+        total_samples = bg_info.frames
 
     effective_max_speed = (
         max_speedup_ratio if max_speedup_ratio is not None else settings.max_speedup_ratio
     )
     effective_ducking_db = ducking_db if ducking_db is not None else settings.ducking_db
 
-    total_samples = len(bg_audio)
-    dubbed_vocals = np.zeros(total_samples, dtype=np.float32)
-    duck_mask = np.ones(total_samples, dtype=np.float32)
-    duck_gain = 10.0 ** (effective_ducking_db / 20.0)
+    placed_cues: list[tuple[int, int, Path]] = []
 
     for idx, seg in enumerate(segments):
         seg_id = seg["id"]
@@ -84,7 +186,7 @@ def time_stretch_and_mix(
             if audio.ndim > 1:
                 audio = np.mean(audio, axis=1)
 
-        slot_duration = max(0.2, seg["end"] - seg["start"])
+        slot_duration = max(MIN_CUE_DURATION_SEC, seg["end"] - seg["start"])
         next_start = (
             segments[idx + 1]["start"] if idx + 1 < len(segments) else (total_samples / bg_sr)
         )
@@ -96,29 +198,22 @@ def time_stretch_and_mix(
         if current_duration > available_duration:
             needed_ratio = current_duration / available_duration
             speed_ratio = min(needed_ratio, effective_max_speed)
-            audio = pyrb.time_stretch(audio, bg_sr, speed_ratio)
+            tmp_atempo = tts_dir / f"seg_{seg_id:04d}_atempo.wav"
+            audio = _stretch_audio(seg_wav_path, audio, bg_sr, speed_ratio, tmp_atempo)
 
         audio = apply_fade(audio, bg_sr, fade_ms=20.0)
         seg["speed_ratio"] = round(speed_ratio, 2)
 
+        ready_path = tts_dir / f"ready_{seg_id:04d}.wav"
+        sf.write(str(ready_path), audio.astype(np.float32), bg_sr)
+
         start_sample = max(0, int(seg["start"] * bg_sr))
         end_sample = min(total_samples, start_sample + len(audio))
-        write_len = end_sample - start_sample
-        if write_len > 0:
-            dubbed_vocals[start_sample:end_sample] += audio[:write_len].astype(np.float32)
-            duck_mask[start_sample:end_sample] = np.minimum(
-                duck_mask[start_sample:end_sample], duck_gain
-            )
-
-    ducked_bg = bg_audio * duck_mask[:, np.newaxis]
-    mixed = ducked_bg + dubbed_vocals[:, np.newaxis]
-
-    peak = np.max(np.abs(mixed))
-    if peak > 0.98:
-        mixed = mixed * (0.98 / peak)
+        if end_sample > start_sample:
+            placed_cues.append((start_sample, end_sample, ready_path))
 
     mixed_wav = job_dir / "mixed_dub.wav"
-    sf.write(str(mixed_wav), mixed, bg_sr)
+    stream_mix_blocks(accompaniment_wav, mixed_wav, placed_cues, effective_ducking_db)
 
     dubbed_video = job_dir / "dubbed.mp4"
     subprocess.run(
@@ -127,6 +222,7 @@ def time_stretch_and_mix(
             "-i", str(original_video),
             "-i", str(mixed_wav),
             "-c:v", "copy",
+            "-c:a", "aac",
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-shortest",

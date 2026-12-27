@@ -43,6 +43,9 @@ pub async fn create_job(
     let mut target_lang = "fr".to_string();
     let mut translation_provider = state.config.default_translation_provider.clone();
     let mut auto_render = false;
+    let mut subtitles_already_translated = false;
+    let mut tts_engine: Option<String> = None;
+    let mut kokoro_voice: Option<String> = None;
     let mut max_speedup_ratio: Option<f64> = None;
     let mut ducking_db: Option<f64> = None;
 
@@ -80,6 +83,22 @@ pub async fn create_job(
             "auto_render" => {
                 let val = field.text().await.unwrap_or_default().trim().to_lowercase();
                 auto_render = val == "true" || val == "1";
+            }
+            "subtitles_already_translated" => {
+                let val = field.text().await.unwrap_or_default().trim().to_lowercase();
+                subtitles_already_translated = val == "true" || val == "1";
+            }
+            "tts_engine" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    tts_engine = Some(val);
+                }
+            }
+            "kokoro_voice" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    kokoro_voice = Some(val);
+                }
             }
             "max_speedup_ratio" => {
                 if let Ok(v) = field.text().await.unwrap_or_default().trim().parse::<f64>() {
@@ -175,6 +194,9 @@ pub async fn create_job(
         dubbed_video_url: None,
         audio_wav_url: None,
         subtitle_srt_url: None,
+        subtitles_already_translated,
+        tts_engine: tts_engine.clone(),
+        kokoro_voice: kokoro_voice.clone(),
         max_speedup_ratio,
         ducking_db,
         error: None,
@@ -192,6 +214,7 @@ pub async fn create_job(
         source_lang,
         target_lang,
         translation_provider,
+        subtitles_already_translated,
     };
 
     let state_clone = state.clone();
@@ -283,6 +306,8 @@ pub async fn trigger_render(
         target_lang: job.target_lang.clone(),
         speakers: job.speakers.clone(),
         segments: job.segments.clone(),
+        tts_engine: job.tts_engine.clone(),
+        kokoro_voice: job.kokoro_voice.clone(),
         max_speedup_ratio: job.max_speedup_ratio,
         ducking_db: job.ducking_db,
     };
@@ -316,8 +341,11 @@ pub async fn regenerate_segment(
 
     let req = WorkerRegenerateSegmentRequest {
         job_id: job_id.clone(),
+        target_lang: job.target_lang.clone(),
         speakers: job.speakers.clone(),
         segment,
+        tts_engine: job.tts_engine.clone(),
+        kokoro_voice: job.kokoro_voice.clone(),
     };
 
     let url = format!("{}/regenerate_segment", state.config.worker_url);

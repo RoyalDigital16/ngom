@@ -12,10 +12,25 @@ const subtitleFile = ref<File | null>(null)
 const sourceLang = ref('auto')
 const targetLang = ref('fr')
 const translationProvider = ref('local')
+const ttsEngine = ref('neutts')
+const kokoroVoice = ref('ff_siwis')
+const subtitlesAlreadyTranslated = ref(false)
 const autoRender = ref(false)
 const settingsOpen = ref(false)
 const maxSpeedupRatio = ref(1.3)
 const duckingDb = ref(-3.0)
+
+const ttsEngines = [
+  { label: 'NeuTTS (clonage vocal multi-voix)', value: 'neutts' },
+  { label: 'Kokoro ONNX (rapide CPU, voix fixes)', value: 'kokoro' },
+]
+
+const kokoroVoices = [
+  { label: 'Français — ff_siwis (féminin)', value: 'ff_siwis' },
+  { label: 'Anglais US — af_sarah (féminin)', value: 'af_sarah' },
+  { label: 'Anglais US — am_adam (masculin)', value: 'am_adam' },
+  { label: 'Anglais UK — bf_emma (féminin)', value: 'bf_emma' },
+]
 
 const isSubmitting = ref(false)
 const errorMsg = ref<string | null>(null)
@@ -102,6 +117,11 @@ async function submitJob() {
     formData.append('source_lang', sourceLang.value)
     formData.append('target_lang', targetLang.value)
     formData.append('translation_provider', translationProvider.value)
+    formData.append('subtitles_already_translated', String(subtitlesAlreadyTranslated.value))
+    formData.append('tts_engine', ttsEngine.value)
+    if (ttsEngine.value === 'kokoro') {
+      formData.append('kokoro_voice', kokoroVoice.value)
+    }
     formData.append('auto_render', String(autoRender.value))
     formData.append('max_speedup_ratio', String(maxSpeedupRatio.value))
     formData.append('ducking_db', String(duckingDb.value))
@@ -212,6 +232,16 @@ async function submitJob() {
           <p class="text-xs text-gray-400">
             Si aucun sous-titre n'est fourni, Whisper transcrira automatiquement la piste vocale isolée.
           </p>
+          <div v-if="subtitleFile" class="flex items-center justify-between pt-2">
+            <label for="subtitles_already_translated" class="text-xs font-medium text-primary-300">
+              Ces sous-titres sont déjà dans la langue cible (ignorer la traduction)
+            </label>
+            <USwitch
+              id="subtitles_already_translated"
+              v-model="subtitlesAlreadyTranslated"
+              name="subtitles_already_translated"
+            />
+          </div>
         </div>
 
         <!-- Languages & Translation Engine -->
@@ -231,7 +261,7 @@ async function submitJob() {
 
           <div class="space-y-1.5">
             <label for="target_lang" class="block text-sm font-medium text-gray-200">
-              Langue cible (NeuTTS)
+              Langue cible
             </label>
             <USelect
               id="target_lang"
@@ -243,15 +273,43 @@ async function submitJob() {
           </div>
         </div>
 
-        <div class="space-y-1.5">
-          <label for="translation_provider" class="block text-sm font-medium text-gray-200">
-            Moteur de traduction
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <label for="translation_provider" class="block text-sm font-medium text-gray-200">
+              Moteur de traduction
+            </label>
+            <USelect
+              id="translation_provider"
+              v-model="translationProvider"
+              name="translation_provider"
+              :items="providers"
+              class="w-full"
+            />
+          </div>
+
+          <div class="space-y-1.5">
+            <label for="tts_engine" class="block text-sm font-medium text-gray-200">
+              Moteur vocal (TTS)
+            </label>
+            <USelect
+              id="tts_engine"
+              v-model="ttsEngine"
+              name="tts_engine"
+              :items="ttsEngines"
+              class="w-full"
+            />
+          </div>
+        </div>
+
+        <div v-if="ttsEngine === 'kokoro'" class="space-y-1.5">
+          <label for="kokoro_voice" class="block text-sm font-medium text-gray-200">
+            Voix Kokoro ONNX
           </label>
           <USelect
-            id="translation_provider"
-            v-model="translationProvider"
-            name="translation_provider"
-            :items="providers"
+            id="kokoro_voice"
+            v-model="kokoroVoice"
+            name="kokoro_voice"
+            :items="kokoroVoices"
             class="w-full"
           />
         </div>
