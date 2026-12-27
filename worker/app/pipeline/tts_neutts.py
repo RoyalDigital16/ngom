@@ -81,9 +81,10 @@ def synthesize_segments_with_neutts(
             continue
         ref_path = job_dir / ref_rel
         ref_text = spk.get("reference_text", "") or ""
+        voice_id = f"{job_dir.name}_{spk_id}"
         if ref_path.exists() and ref_text:
             try:
-                engine.add_voice(spk_id, str(ref_path), ref_text)
+                engine.add_voice(voice_id, str(ref_path), ref_text)
                 voice_ready.add(spk_id)
             except Exception as exc:
                 logger.warning("NeuTTS add_voice failed for %s: %s", spk_id, exc)
@@ -105,11 +106,12 @@ def synthesize_segments_with_neutts(
             continue
 
         has_voice = spk_id in voice_ready
+        voice_id = f"{job_dir.name}_{spk_id}"
         lang_code = target_lang.lower().split("-")[0] if target_lang else "en"
 
         audio_parts = []
         for chunk in chunks:
-            wav = engine.infer(chunk, speaker=spk_id if has_voice else None, language=lang_code)
+            wav = engine.infer(chunk, speaker=voice_id if has_voice else None, language=lang_code)
             audio_parts.append(np.asarray(wav, dtype=np.float32))
 
         combined = np.concatenate(audio_parts) if len(audio_parts) > 1 else audio_parts[0]

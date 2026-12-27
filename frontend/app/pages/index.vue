@@ -28,6 +28,7 @@ const llmModel = ref('')
 const translationApiKey = ref('')
 const hfToken = ref('')
 const pronunciationLexiconText = ref('')
+const rememberSecrets = ref(false)
 
 const ttsEngines = [
   { label: 'NeuTTS (clonage vocal multi-voix)', value: 'neutts' },
@@ -77,7 +78,13 @@ async function warmupModels() {
   try {
     const res = await $fetch<{ status: string; details?: Record<string, string> }>(
       `${config.public.apiBase}/api/setup/warmup`,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        body: {
+          tts_engine: ttsEngine.value,
+          neutts_model: neuttsModel.value,
+        },
+      },
     )
     warmupMsg.value = `Téléchargement terminé : ${JSON.stringify(res.details ?? res)}`
   } catch (err: unknown) {
@@ -114,8 +121,11 @@ function loadSettings() {
     if (typeof d.duckingDb === 'number') duckingDb.value = d.duckingDb
     if (typeof d.llmBaseUrl === 'string') llmBaseUrl.value = d.llmBaseUrl
     if (typeof d.llmModel === 'string') llmModel.value = d.llmModel
-    if (typeof d.translationApiKey === 'string') translationApiKey.value = d.translationApiKey
-    if (typeof d.hfToken === 'string') hfToken.value = d.hfToken
+    if (typeof d.rememberSecrets === 'boolean') rememberSecrets.value = d.rememberSecrets
+    if (d.rememberSecrets) {
+      if (typeof d.translationApiKey === 'string') translationApiKey.value = d.translationApiKey
+      if (typeof d.hfToken === 'string') hfToken.value = d.hfToken
+    }
     if (typeof d.pronunciationLexiconText === 'string') pronunciationLexiconText.value = d.pronunciationLexiconText
     if (typeof d.userAgent === 'string') userAgent.value = d.userAgent
   } catch {
@@ -141,8 +151,9 @@ function saveSettings() {
     duckingDb: duckingDb.value,
     llmBaseUrl: llmBaseUrl.value,
     llmModel: llmModel.value,
-    translationApiKey: translationApiKey.value,
-    hfToken: hfToken.value,
+    rememberSecrets: rememberSecrets.value,
+    translationApiKey: rememberSecrets.value ? translationApiKey.value : '',
+    hfToken: rememberSecrets.value ? hfToken.value : '',
     pronunciationLexiconText: pronunciationLexiconText.value,
     userAgent: userAgent.value,
   }
@@ -151,6 +162,19 @@ function saveSettings() {
   } catch {
     // ignore quota errors
   }
+}
+
+function resetLocalSettings() {
+  if (import.meta.client) {
+    localStorage.removeItem('ngom_form_settings')
+  }
+  llmBaseUrl.value = ''
+  llmModel.value = ''
+  translationApiKey.value = ''
+  hfToken.value = ''
+  pronunciationLexiconText.value = ''
+  userAgent.value = ''
+  rememberSecrets.value = false
 }
 
 watch(
@@ -170,8 +194,9 @@ watch(
     duckingDb: duckingDb.value,
     llmBaseUrl: llmBaseUrl.value,
     llmModel: llmModel.value,
-    translationApiKey: translationApiKey.value,
-    hfToken: hfToken.value,
+    rememberSecrets: rememberSecrets.value,
+    translationApiKey: rememberSecrets.value ? translationApiKey.value : '',
+    hfToken: rememberSecrets.value ? hfToken.value : '',
     pronunciationLexiconText: pronunciationLexiconText.value,
     userAgent: userAgent.value,
   }),
@@ -674,11 +699,19 @@ async function submitJob() {
                       class="w-full text-xs"
                     />
                   </div>
+                  <label class="flex items-center gap-2 text-xs text-gray-300 cursor-pointer pt-1">
+                    <input
+                      v-model="rememberSecrets"
+                      type="checkbox"
+                      class="rounded border-gray-700 bg-gray-950 text-primary-500"
+                    >
+                    <span>Mémoriser les clés API et le token HuggingFace dans ce navigateur</span>
+                  </label>
                 </div>
 
                 <div class="border-t border-gray-800 pt-3 space-y-2">
                   <p class="text-xs font-medium text-gray-300">
-                    Télécharger les modèles requis (Whisper, Kokoro) pour éviter les délais au premier rendu
+                    Télécharger les modèles requis (Whisper + {{ ttsEngine === 'kokoro' ? 'Kokoro' : 'NeuTTS' }}) pour éviter les délais au premier rendu
                   </p>
                   <UButton
                     type="button"
@@ -693,7 +726,10 @@ async function submitJob() {
                   <p v-if="warmupMsg" class="text-xs text-gray-400 break-all">{{ warmupMsg }}</p>
                 </div>
 
-                <div class="flex justify-end pt-2">
+                <div class="flex items-center justify-between pt-2">
+                  <UButton type="button" color="neutral" variant="ghost" size="sm" @click="resetLocalSettings">
+                    Réinitialiser
+                  </UButton>
                   <UButton type="button" color="primary" @click="settingsOpen = false">
                     Valider
                   </UButton>

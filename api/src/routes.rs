@@ -345,7 +345,7 @@ pub async fn delete_job(
     if removed.is_none() {
         return Err((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()));
     }
-    state.remove_job_from_redis(&job_id).await;
+    state.remove_job_from_storage(&job_id).await;
     let job_dir = state.config.media_dir.join(&job_id);
     let _ = fs::remove_dir_all(job_dir).await;
     Ok((StatusCode::OK, Json(serde_json::json!({ "deleted": job_id }))))
@@ -548,18 +548,21 @@ pub async fn serve_media(
 
 pub async fn warmup(
     State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
     let url = format!("{}/warmup", state.config.worker_url);
-    let resp = state
-        .http
-        .post(&url)
+    let mut req = state.http.post(&url).timeout(Duration::from_secs(600));
+    if let Some(Json(payload)) = body {
+        req = req.json(&payload);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err((StatusCode::BAD_GATEWAY, body));
+        return Err((StatusCode::BAD_GATEWAY, text));
     }
-    Ok((StatusCode::OK, body))
+    Ok((StatusCode::OK, text))
 }

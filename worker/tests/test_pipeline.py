@@ -113,6 +113,56 @@ class TestPipelineHelpers(unittest.TestCase):
             self.assertEqual(segs[0]["speaker_id"], segs[2]["speaker_id"])
             self.assertNotEqual(segs[0]["speaker_id"], segs[1]["speaker_id"])
 
+    def test_neutts_mini_voice_registration_and_sample_rate(self):
+        from unittest.mock import MagicMock, patch
+        from app.pipeline.tts_neutts import synthesize_segments_with_neutts
+
+        fake_engine = MagicMock()
+        fake_engine.sample_rate = 22050
+        fake_engine.infer.return_value = np.zeros(2205, dtype=np.float32)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job_dir = Path(tmp) / "job-abc"
+            refs_dir = job_dir / "refs"
+            refs_dir.mkdir(parents=True)
+            ref_wav = refs_dir / "SPEAKER_00.wav"
+            sf.write(str(ref_wav), np.zeros(1600, dtype=np.float32), 16000)
+
+            speakers = [
+                {
+                    "id": "SPEAKER_00",
+                    "reference_audio_url": "refs/SPEAKER_00.wav",
+                    "reference_text": "Bonjour test",
+                }
+            ]
+            segments = [
+                {
+                    "id": 1,
+                    "speaker_id": "SPEAKER_00",
+                    "translated_text": "Salut tout le monde.",
+                }
+            ]
+
+            with patch("app.pipeline.tts_neutts.get_neutts_engine", return_value=fake_engine):
+                outputs = synthesize_segments_with_neutts(
+                    job_dir=job_dir,
+                    speakers=speakers,
+                    segments=segments,
+                    target_lang="fr",
+                )
+
+            fake_engine.add_voice.assert_called_once_with(
+                "job-abc_SPEAKER_00", str(ref_wav), "Bonjour test"
+            )
+            fake_engine.infer.assert_called_once_with(
+                "Salut tout le monde.",
+                speaker="job-abc_SPEAKER_00",
+                language="fr",
+            )
+            self.assertEqual(len(outputs), 1)
+            _, out_sr = sf.read(str(outputs[0]))
+            self.assertEqual(out_sr, 22050)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,10 +23,11 @@ Ce document suit l'avancement des tâches pour finaliser et industrialiser le pr
 - [x] Ajouter la configuration dynamique des clés API / URL Ollama par requête sans redémarrer les conteneurs ni persister les secrets sur disque.
 - [x] Relayer `phonetic_text` par segment et `pronunciation_lexicon` global entre l'UI, l'API Rust et le worker.
 - [x] Relayer les cookies YouTube (`.txt` Netscape) et le `user_agent` sur `POST /api/jobs` et exposer `POST /api/setup/warmup`.
+- [x] Ajouter la persistance **SQLite** (`<MEDIA_DIR>/ngom.db`, mode WAL, migration automatique depuis `job.json`) pour faciliter les sauvegardes.
 
 ## 4. Frontend Nuxt 4 + Nuxt UI 4 (`frontend/`)
 - [x] Ajouter une fenêtre de **Paramètres** (`UModal`) pour configurer les options audio (`max_speedup_ratio`, `ducking_db`), les surcharges API/Ollama et le lexique phonétique TTS.
-- [x] Persister les réglages du formulaire et de la modale Paramètres dans `localStorage` (`ngom_form_settings`), ajouter le bouton **Télécharger les modèles** (`/api/setup/warmup`) ainsi que les champs cookies YouTube / `User-Agent`.
+- [x] Persister les réglages du formulaire et de la modale Paramètres dans `localStorage` (`ngom_form_settings`) avec option opt-in pour les clés API, bouton **Réinitialiser** et **Télécharger les modèles** (`/api/setup/warmup`).
 - [x] Améliorer le Studio avec synchronisation au clic entre le lecteur vidéo et les timecodes de la timeline, et édition phonétique par segment.
 - [x] Ajouter le téléchargement de la piste audio seule (`.wav`).
 - [x] Ajouter l'option de sous-titres incrustés (*hardsubs* via `ffmpeg`).

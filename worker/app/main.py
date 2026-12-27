@@ -65,21 +65,39 @@ def health():
     return {"status": "ok", "service": "ngom-worker-cpu"}
 
 
+class WarmupRequest(BaseModel):
+    tts_engine: Optional[str] = None
+    neutts_model: Optional[str] = None
+
+
 @app.post("/warmup")
-def warmup():
-    result = {"whisper": None, "kokoro": None}
+def warmup(req: Optional[WarmupRequest] = None):
+    engine = ((req.tts_engine if req else None) or settings.tts_engine or "neutts").lower()
+    result: dict[str, Optional[str]] = {"whisper": None}
     try:
         get_whisper()
         result["whisper"] = "ok"
     except Exception as exc:
         result["whisper"] = f"error: {exc}"
-    try:
-        from app.pipeline.tts_kokoro import get_kokoro_engine
 
-        get_kokoro_engine()
-        result["kokoro"] = "ok"
-    except Exception as exc:
-        result["kokoro"] = f"error: {exc}"
+    if engine in ("neutts", "all"):
+        try:
+            from app.pipeline.tts_neutts import get_neutts_engine
+
+            get_neutts_engine(req.neutts_model if req else None)
+            result["neutts"] = "ok"
+        except Exception as exc:
+            result["neutts"] = f"error: {exc}"
+
+    if engine in ("kokoro", "all"):
+        try:
+            from app.pipeline.tts_kokoro import get_kokoro_engine
+
+            get_kokoro_engine()
+            result["kokoro"] = "ok"
+        except Exception as exc:
+            result["kokoro"] = f"error: {exc}"
+
     status = "ok" if all(v == "ok" for v in result.values()) else "partial"
     return {"status": status, "details": result}
 

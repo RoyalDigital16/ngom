@@ -63,7 +63,14 @@ def ingest_media(
         if cookies_path and os.path.exists(cookies_path):
             cmd += ["--cookies", cookies_path]
         cmd.append(source_url)
-        _run(cmd)
+        try:
+            _run(cmd)
+        finally:
+            if cookies_path:
+                try:
+                    Path(cookies_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
     else:
         raise ValueError("Either source_url or video_path must be provided.")
 

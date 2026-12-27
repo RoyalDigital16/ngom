@@ -9,6 +9,7 @@ use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
 
 use crate::config::AppConfig;
+use crate::db::SqliteStore;
 use crate::models::{
     DubbingJob, JobStatus, WorkerAnalyzeRequest, WorkerAnalyzeResponse, WorkerSynthesizeRequest,
     WorkerSynthesizeResponse,
@@ -23,11 +24,39 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub events_tx: broadcast::Sender<DubbingJob>,
     pub redis_conn: Option<MultiplexedConnection>,
+    pub sqlite: Option<SqliteStore>,
 }
 
 impl AppState {
     pub async fn new(config: AppConfig) -> Self {
-        let mut jobs = Self::load_jobs_from_disk(&config.media_dir).await;
+        let sqlite = match SqliteStore::open(&config.sqlite_path) {
+            Ok(store) => {
+                info!("SQLite persistence ready at {:?}", config.sqlite_path);
+                Some(store)
+            }
+            Err(e) => {
+                warn!("SQLite init failed ({}); falling back to job.json/Redis.", e);
+                None
+            }
+        };
+
+        let mut jobs = if let Some(ref store) = sqlite {
+            store.load_all().await
+        } else {
+            HashMap::new()
+        };
+
+        let disk_jobs = Self::load_jobs_from_disk(&config.media_dir).await;
+        for (id, job) in disk_jobs {
+            if !jobs.contains_key(&id) {
+                if let Some(ref store) = sqlite {
+                    if let Ok(json) = serde_json::to_string(&job) {
+                        store.upsert_job(&job, json).await;
+                    }
+                }
+                jobs.insert(id, job);
+            }
+        }
 
         let redis_conn = if let Some(ref url) = config.redis_url {
             match redis::Client::open(url.as_str()) {
@@ -48,12 +77,12 @@ impl AppState {
                         Some(con)
                     }
                     Err(e) => {
-                        warn!("Redis connection failed ({}); using disk-only persistence.", e);
+                        warn!("Redis connection failed ({}); using SQLite/disk persistence.", e);
                         None
                     }
                 },
                 Err(e) => {
-                    warn!("Invalid REDIS_URL ({}); using disk-only persistence.", e);
+                    warn!("Invalid REDIS_URL ({}); using SQLite/disk persistence.", e);
                     None
                 }
             }
@@ -69,6 +98,7 @@ impl AppState {
             http: reqwest::Client::new(),
             events_tx,
             redis_conn,
+            sqlite,
         }
     }
 
@@ -104,6 +134,9 @@ impl AppState {
             if let Err(e) = fs::write(&job_file, &json).await {
                 warn!("Failed to persist {:?}: {}", job_file, e);
             }
+            if let Some(ref store) = self.sqlite {
+                store.upsert_job(job, json.clone()).await;
+            }
             if let Some(ref con) = self.redis_conn {
                 let mut con = con.clone();
                 if let Err(e) = redis::cmd("HSET")
@@ -119,7 +152,10 @@ impl AppState {
         }
     }
 
-    pub async fn remove_job_from_redis(&self, job_id: &str) {
+    pub async fn remove_job_from_storage(&self, job_id: &str) {
+        if let Some(ref store) = self.sqlite {
+            store.delete_job(job_id).await;
+        }
         if let Some(ref con) = self.redis_conn {
             let mut con = con.clone();
             let _ = redis::cmd("HDEL")
