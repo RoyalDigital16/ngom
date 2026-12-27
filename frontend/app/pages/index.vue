@@ -69,7 +69,96 @@ async function deleteJob(id: string) {
   }
 }
 
-onMounted(fetchRecentJobs)
+onMounted(() => {
+  fetchRecentJobs()
+  loadSettings()
+})
+
+function loadSettings() {
+  if (!import.meta.client) return
+  try {
+    const raw = localStorage.getItem('ngom_form_settings')
+    if (!raw) return
+    const d = JSON.parse(raw)
+    if (d.sourceMode) sourceMode.value = d.sourceMode
+    if (typeof d.sourceUrl === 'string') sourceUrl.value = d.sourceUrl
+    if (d.sourceLang) sourceLang.value = d.sourceLang
+    if (d.targetLang) targetLang.value = d.targetLang
+    if (d.translationProvider) translationProvider.value = d.translationProvider
+    if (d.ttsEngine) ttsEngine.value = d.ttsEngine
+    if (d.neuttsModel) neuttsModel.value = d.neuttsModel
+    if (d.kokoroVoice) kokoroVoice.value = d.kokoroVoice
+    if (typeof d.subtitlesAlreadyTranslated === 'boolean') subtitlesAlreadyTranslated.value = d.subtitlesAlreadyTranslated
+    if (typeof d.burnSubtitles === 'boolean') burnSubtitles.value = d.burnSubtitles
+    if (typeof d.autoRender === 'boolean') autoRender.value = d.autoRender
+    if (typeof d.maxSpeedupRatio === 'number') maxSpeedupRatio.value = d.maxSpeedupRatio
+    if (typeof d.duckingDb === 'number') duckingDb.value = d.duckingDb
+    if (typeof d.llmBaseUrl === 'string') llmBaseUrl.value = d.llmBaseUrl
+    if (typeof d.llmModel === 'string') llmModel.value = d.llmModel
+    if (typeof d.translationApiKey === 'string') translationApiKey.value = d.translationApiKey
+    if (typeof d.hfToken === 'string') hfToken.value = d.hfToken
+    if (typeof d.pronunciationLexiconText === 'string') pronunciationLexiconText.value = d.pronunciationLexiconText
+    if (typeof d.userAgent === 'string') userAgent.value = d.userAgent
+  } catch {
+    // ignore corrupted storage
+  }
+}
+
+function saveSettings() {
+  if (!import.meta.client) return
+  const data = {
+    sourceMode: sourceMode.value,
+    sourceUrl: sourceUrl.value,
+    sourceLang: sourceLang.value,
+    targetLang: targetLang.value,
+    translationProvider: translationProvider.value,
+    ttsEngine: ttsEngine.value,
+    neuttsModel: neuttsModel.value,
+    kokoroVoice: kokoroVoice.value,
+    subtitlesAlreadyTranslated: subtitlesAlreadyTranslated.value,
+    burnSubtitles: burnSubtitles.value,
+    autoRender: autoRender.value,
+    maxSpeedupRatio: maxSpeedupRatio.value,
+    duckingDb: duckingDb.value,
+    llmBaseUrl: llmBaseUrl.value,
+    llmModel: llmModel.value,
+    translationApiKey: translationApiKey.value,
+    hfToken: hfToken.value,
+    pronunciationLexiconText: pronunciationLexiconText.value,
+    userAgent: userAgent.value,
+  }
+  try {
+    localStorage.setItem('ngom_form_settings', JSON.stringify(data))
+  } catch {
+    // ignore quota errors
+  }
+}
+
+watch(
+  () => ({
+    sourceMode: sourceMode.value,
+    sourceUrl: sourceUrl.value,
+    sourceLang: sourceLang.value,
+    targetLang: targetLang.value,
+    translationProvider: translationProvider.value,
+    ttsEngine: ttsEngine.value,
+    neuttsModel: neuttsModel.value,
+    kokoroVoice: kokoroVoice.value,
+    subtitlesAlreadyTranslated: subtitlesAlreadyTranslated.value,
+    burnSubtitles: burnSubtitles.value,
+    autoRender: autoRender.value,
+    maxSpeedupRatio: maxSpeedupRatio.value,
+    duckingDb: duckingDb.value,
+    llmBaseUrl: llmBaseUrl.value,
+    llmModel: llmModel.value,
+    translationApiKey: translationApiKey.value,
+    hfToken: hfToken.value,
+    pronunciationLexiconText: pronunciationLexiconText.value,
+    userAgent: userAgent.value,
+  }),
+  saveSettings,
+  { deep: true },
+)
 
 const sourceLanguages = [
   { label: 'Détection automatique (Whisper)', value: 'auto' },
