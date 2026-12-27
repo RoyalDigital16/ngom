@@ -32,3 +32,8 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
      docker compose up --build -d
      ```
 4. Ouvrir l'interface web sur [http://localhost:3000](http://localhost:3000).
+5. (Optionnel) Lancer le test d'intégration bout-en-bout une fois les conteneurs démarrés :
+   ```bash
+   chmod +x scripts/smoke_test.sh
+   ./scripts/smoke_test.sh
+   ```

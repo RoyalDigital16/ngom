@@ -29,11 +29,22 @@ def ingest_media(
     target_video = job_dir / "original.mp4"
 
     if video_path and os.path.exists(video_path):
-        shutil.copy2(video_path, target_video)
+        src = Path(video_path)
+        if src.suffix.lower() == ".mp4":
+            shutil.copy2(video_path, target_video)
+        else:
+            _run([
+                "ffmpeg", "-y",
+                "-i", str(src),
+                "-c:v", "copy",
+                "-c:a", "aac",
+                str(target_video),
+            ])
     elif source_url:
         # yt-dlp handles both YouTube URLs and direct video links
         _run([
             "yt-dlp",
+            "--no-playlist",
             "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "--merge-output-format", "mp4",
             "-o", str(target_video),
