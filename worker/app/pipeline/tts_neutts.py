@@ -19,15 +19,10 @@ def get_neutts_engine(model_repo: Optional[str] = None):
         return _tts_engines[repo]
 
     try:
-        from neutts import NeuTTSAir
+        from neutts import NeuTTSMini
 
         logger.info("Loading NeuTTS model=%s on CPU...", repo)
-        engine = NeuTTSAir(
-            backbone_repo=repo,
-            backbone_device="cpu",
-            codec_repo="neuphonic/neucodec",
-            codec_device="cpu",
-        )
+        engine = NeuTTSMini(backbone_repo=repo, language="en")
         _tts_engines[repo] = engine
         return engine
     except ImportError as exc:
@@ -78,15 +73,20 @@ def synthesize_segments_with_neutts(
 
     engine = get_neutts_engine(neutts_model)
     speaker_map = {s["id"]: s for s in speakers}
-    encoded_refs: dict[str, object] = {}
+    voice_ready: set[str] = set()
 
     for spk_id, spk in speaker_map.items():
         ref_rel: Optional[str] = spk.get("reference_audio_url")
         if not ref_rel:
             continue
         ref_path = job_dir / ref_rel
-        if ref_path.exists():
-            encoded_refs[spk_id] = engine.encode_reference(str(ref_path))
+        ref_text = spk.get("reference_text", "") or ""
+        if ref_path.exists() and ref_text:
+            try:
+                engine.add_voice(spk_id, str(ref_path), ref_text)
+                voice_ready.add(spk_id)
+            except Exception as exc:
+                logger.warning("NeuTTS add_voice failed for %s: %s", spk_id, exc)
 
     output_paths: list[Path] = []
     for seg in segments:
@@ -104,16 +104,16 @@ def synthesize_segments_with_neutts(
         if not chunks:
             continue
 
-        ref_codes = encoded_refs.get(spk_id)
-        ref_text = speaker_map.get(spk_id, {}).get("reference_text", "")
+        has_voice = spk_id in voice_ready
+        lang_code = target_lang.lower().split("-")[0] if target_lang else "en"
 
         audio_parts = []
         for chunk in chunks:
-            wav = engine.infer(chunk, ref_codes, ref_text if ref_codes is not None else "")
+            wav = engine.infer(chunk, speaker=spk_id if has_voice else None, language=lang_code)
             audio_parts.append(np.asarray(wav, dtype=np.float32))
 
         combined = np.concatenate(audio_parts) if len(audio_parts) > 1 else audio_parts[0]
-        sf.write(str(out_path), combined, 24000)
+        sf.write(str(out_path), combined, engine.sample_rate)
         output_paths.append(out_path)
 
     return output_paths
