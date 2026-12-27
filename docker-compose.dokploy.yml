@@ -61,6 +61,18 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 30s
+    deploy:
+      update_config:
+        parallelism: 1
+        delay: 10s
+        failure_action: rollback
+        monitor: 30s
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
 
   api:
     build:
@@ -85,6 +97,23 @@ services:
     networks:
       - ngom-internal
       - dokploy-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      update_config:
+        parallelism: 1
+        delay: 10s
+        failure_action: rollback
+        monitor: 20s
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.ngom-api.rule=Host(`${API_DOMAIN:-api.ngom.example.com}`)"
@@ -103,9 +132,27 @@ services:
     expose:
       - "3000"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - dokploy-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      update_config:
+        parallelism: 1
+        delay: 10s
+        failure_action: rollback
+        monitor: 20s
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.ngom-frontend.rule=Host(`${FRONTEND_DOMAIN:-ngom.example.com}`)"

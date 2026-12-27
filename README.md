@@ -49,3 +49,11 @@ Utilisez le fichier dédié [docker-compose.dokploy.yml](docker-compose.dokploy.
    - `NUXT_PUBLIC_API_BASE=https://api.ngom.votre-domaine.com`
    - Vos variables de traduction (`TRANSLATION_PROVIDER`, `GEMINI_API_KEY`, `HF_TOKEN`, etc.).
 3. Cliquez sur **Deploy**.
+
+### Rollback automatique en cas d'échec
+- **En mode Dokploy / Docker Swarm** : [docker-compose.dokploy.yml](docker-compose.dokploy.yml) inclut des `healthcheck` sur `worker`, `api` et `frontend` ainsi que `deploy.update_config.failure_action: rollback` et `deploy.rollback_config`.
+- **En mode Docker Compose standard** : utilisez le script [deploy_with_rollback.sh](scripts/deploy_with_rollback.sh) qui sauvegarde les images saines avant mise à jour et restaure automatiquement la version précédente si un healthcheck échoue :
+  ```bash
+  chmod +x scripts/deploy_with_rollback.sh
+  ./scripts/deploy_with_rollback.sh
+  ```
