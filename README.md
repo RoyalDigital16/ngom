@@ -27,7 +27,12 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
    > - Sur une seule machine : augmentez `MAX_CONCURRENT_JOBS=2` et `WORKER_CONCURRENCY=2` (processus `uvicorn` parallèles avec verrous thread-safe sur les modèles).
    > - Multi-workers : définissez `WORKER_URLS=http://worker-1:8000,http://worker-2:8000` et `MAX_CONCURRENT_JOBS=2` pour répartir les tâches en round-robin (les tâches excédentaires restent en file d'attente `queued`).
 3. Lancer les services :
-   - **Avec LLM local (Ollama dans Docker — décommenter `ollama` dans `docker-compose.yml`)** :
+   - **Avec les images publiques Docker Hub (`devmaster2023/ngom-*`) — le plus rapide (aucune compilation locale)** :
+     ```bash
+     docker compose pull
+     docker compose up -d
+     ```
+   - **Ou en recompilant localement (avec LLM local Ollama : décommenter `ollama` dans `docker-compose.yml`)** :
      ```bash
      docker compose up --build -d
      docker compose exec ollama ollama pull llama3.2:3b

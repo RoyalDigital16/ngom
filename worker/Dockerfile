@@ -6,6 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # System dependencies: ffmpeg, espeak-ng (NeuTTS), rubberband (time-stretching), yt-dlp deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     ffmpeg \
     espeak-ng \
     libespeak-ng1 \
@@ -24,10 +25,10 @@ RUN pip install --upgrade pip && \
     pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+RUN CMAKE_BUILD_PARALLEL_LEVEL=4 pip install -r requirements.txt
 
 # Install NeuTTS (Neuphonic) for CPU voice cloning
-RUN pip install git+https://github.com/neuphonic/neutts.git
+RUN pip install neutts
 
 COPY app ./app
 
