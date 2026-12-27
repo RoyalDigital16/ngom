@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -27,7 +27,7 @@ COPY requirements.txt ./
 RUN pip install -r requirements.txt
 
 # Install NeuTTS (Neuphonic) for CPU voice cloning
-RUN pip install git+https://github.com/neuphonic/neutts.git || true
+RUN pip install git+https://github.com/neuphonic/neutts.git
 
 COPY app ./app
 
