@@ -6,6 +6,7 @@ import httpx
 import soundfile as sf
 
 from app.config import settings
+from app.pipeline.phonetics import resolve_segment_tts_input
 
 logger = logging.getLogger(__name__)
 _kokoro_engine = None
@@ -63,9 +64,11 @@ def synthesize_segments_with_kokoro(
     segments: list[dict],
     target_lang: str,
     voice: Optional[str] = None,
+    pronunciation_lexicon: Optional[dict[str, str]] = None,
 ) -> list[Path]:
     """
-    Synthesize each translated segment using Kokoro ONNX (fast CPU fixed-voice TTS).
+    Synthesize each translated segment using Kokoro ONNX (fast CPU fixed-voice TTS)
+    with phonetic normalization and optional IPA phoneme overrides.
     """
     tts_dir = job_dir / "tts"
     tts_dir.mkdir(parents=True, exist_ok=True)
@@ -77,12 +80,24 @@ def synthesize_segments_with_kokoro(
     output_paths: list[Path] = []
     for seg in segments:
         seg_id = seg["id"]
-        text = (seg.get("translated_text") or seg.get("original_text", "")).strip()
-        if not text:
+        tts_input, is_phonemes = resolve_segment_tts_input(
+            seg,
+            target_lang=target_lang,
+            custom_lexicon=pronunciation_lexicon,
+            allow_ipa=True,
+        )
+        if not tts_input:
             continue
 
         out_path = tts_dir / f"seg_{seg_id:04d}.wav"
-        samples, sr = kokoro.create(text, voice=selected_voice, speed=1.0, lang=lang_code)
+        if is_phonemes:
+            samples, sr = kokoro.create(
+                tts_input, voice=selected_voice, speed=1.0, lang=lang_code, is_phonemes=True
+            )
+        else:
+            samples, sr = kokoro.create(
+                tts_input, voice=selected_voice, speed=1.0, lang=lang_code
+            )
         sf.write(str(out_path), samples, sr)
         output_paths.append(out_path)
 

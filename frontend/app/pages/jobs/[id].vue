@@ -342,6 +342,13 @@ onUnmounted(() => {
             class="w-full text-sm"
             placeholder="Texte traduit..."
           />
+          <UInput
+            v-model="seg.phonetic_text"
+            size="xs"
+            icon="i-lucide-audio-lines"
+            class="w-full"
+            placeholder="Prononciation phonétique TTS (optionnel, ex: païtonne, [[mot|phonétique]] ou ipa:...)"
+          />
           <audio
             v-if="segmentAudioUrls[seg.id]"
             controls

@@ -13,15 +13,17 @@ Ce document suit l'avancement des tâches pour finaliser et industrialiser le pr
 - [x] Permettre la sélection dynamique du variant NeuTTS (`neutts-mini-1`, `neutts-nano`, `neutts-air`) depuis l'interface ou la config.
 - [x] Ajouter la régénération d'un seul segment TTS (`POST /regenerate_segment`) sans relancer tout le doublage.
 - [x] Supporter le lissage des transitions audio (fade-in / fade-out de 20 ms) et le mixage streaming basse RAM.
+- [x] Ajouter la normalisation phonétique TTS (`num2words`, `phonemizer`, lexique des anglicismes/sigles, balises `[[mot|phonétique]]` et `ipa:...`) pour **NeuTTS** et **Kokoro**.
 
 ## 3. API & Orchestration (`api/`)
 - [x] Connecter `redis` dans l'API Rust (`MultiplexedConnection` + `HSET`/`HGETALL`/`HDEL`) avec fallback disque `job.json`.
 - [x] Remplacer le polling côté frontend par des événements temps réel (**SSE** `/api/jobs/:id/events`) pour suivre la progression en direct.
 - [x] Ajouter la configuration dynamique des clés API / URL Ollama par requête sans redémarrer les conteneurs ni persister les secrets sur disque.
+- [x] Relayer `phonetic_text` par segment et `pronunciation_lexicon` global entre l'UI, l'API Rust et le worker.
 
 ## 4. Frontend Nuxt 4 + Nuxt UI 4 (`frontend/`)
-- [x] Ajouter une fenêtre de **Paramètres** (`UModal`) pour configurer les options audio (`max_speedup_ratio`, `ducking_db`) et les surcharges API/Ollama.
-- [x] Améliorer le Studio avec synchronisation au clic entre le lecteur vidéo et les timecodes de la timeline.
+- [x] Ajouter une fenêtre de **Paramètres** (`UModal`) pour configurer les options audio (`max_speedup_ratio`, `ducking_db`), les surcharges API/Ollama et le lexique phonétique TTS.
+- [x] Améliorer le Studio avec synchronisation au clic entre le lecteur vidéo et les timecodes de la timeline, et édition phonétique par segment.
 - [x] Ajouter le téléchargement de la piste audio seule (`.wav`).
 - [x] Ajouter l'option de sous-titres incrustés (*hardsubs* via `ffmpeg`).
 

@@ -7,6 +7,7 @@ import pyrubberband as pyrb
 import soundfile as sf
 
 from app.config import settings
+from app.pipeline.phonetics import strip_phonetic_markup
 
 # Minimum cue duration (seconds) to avoid time-stretch instability on ultra-short cues
 MIN_CUE_DURATION_SEC = 0.30
@@ -258,7 +259,8 @@ def _write_srt(srt_path: Path, segments: list[dict]) -> None:
     for i, seg in enumerate(segments, start=1):
         start_ts = _sec_to_srt_time(seg["start"])
         end_ts = _sec_to_srt_time(seg["end"])
-        text = seg.get("translated_text") or seg.get("original_text", "")
+        raw_text = seg.get("translated_text") or seg.get("original_text", "")
+        text = strip_phonetic_markup(raw_text)
         lines.append(f"{i}\n{start_ts} --> {end_ts}\n{text}\n")
     srt_path.write_text("\n".join(lines), encoding="utf-8")
 

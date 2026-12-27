@@ -10,6 +10,12 @@ class Settings:
     translation_provider: str = os.getenv("TRANSLATION_PROVIDER", "local")
     local_llm_base_url: str = os.getenv("LOCAL_LLM_BASE_URL", "http://ollama:11434/v1")
     local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:7b")
+    local_llm_api_key: str = os.getenv("LOCAL_LLM_API_KEY", "")
+
+    openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "")
+    openrouter_model: str = os.getenv("OPENROUTER_MODEL", "openrouter/auto")
+    openrouter_site_url: str = os.getenv("OPENROUTER_SITE_URL", "https://github.com/RoyalDigital16/ngom")
+    openrouter_app_title: str = os.getenv("OPENROUTER_APP_TITLE", "Ngom")
 
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -29,6 +35,7 @@ class Settings:
     kokoro_voices_path: str = os.getenv("KOKORO_VOICES_PATH", "/root/.cache/kokoro/voices-v1.0.bin")
     kokoro_voice: str = os.getenv("KOKORO_VOICE", "ff_siwis")
     hf_token: str = os.getenv("HF_TOKEN", "")
+    pronunciation_lexicon_path: str = os.getenv("PRONUNCIATION_LEXICON_PATH", "")
 
     # Audio mixing
     max_speedup_ratio: float = float(os.getenv("MAX_SPEEDUP_RATIO", "1.30"))

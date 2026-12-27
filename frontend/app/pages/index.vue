@@ -24,6 +24,8 @@ const duckingDb = ref(-3.0)
 const llmBaseUrl = ref('')
 const llmModel = ref('')
 const translationApiKey = ref('')
+const hfToken = ref('')
+const pronunciationLexiconText = ref('')
 
 const ttsEngines = [
   { label: 'NeuTTS (clonage vocal multi-voix)', value: 'neutts' },
@@ -84,7 +86,8 @@ const sourceLanguages = [
 const targetLanguages = sourceLanguages.filter((l) => l.value !== 'auto')
 
 const providers = [
-  { label: 'LLM Local (Ollama / OpenAI-compatible)', value: 'local' },
+  { label: 'LLM Local / Compatible OpenAI (Ollama, vLLM, LM Studio)', value: 'local' },
+  { label: 'OpenRouter API (modèles unifiés)', value: 'openrouter' },
   { label: 'Google Gemini API', value: 'gemini' },
   { label: 'OpenAI API', value: 'openai' },
   { label: 'DeepL API', value: 'deepl' },
@@ -142,6 +145,22 @@ async function submitJob() {
     if (llmBaseUrl.value.trim()) formData.append('llm_base_url', llmBaseUrl.value.trim())
     if (llmModel.value.trim()) formData.append('llm_model', llmModel.value.trim())
     if (translationApiKey.value.trim()) formData.append('api_key', translationApiKey.value.trim())
+    if (hfToken.value.trim()) formData.append('hf_token', hfToken.value.trim())
+
+    const lexiconMap: Record<string, string> = {}
+    for (const rawLine of pronunciationLexiconText.value.split('\n')) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('#')) continue
+      const eqIdx = line.indexOf('=')
+      if (eqIdx > 0) {
+        const word = line.slice(0, eqIdx).trim()
+        const phonetic = line.slice(eqIdx + 1).trim()
+        if (word && phonetic) lexiconMap[word] = phonetic
+      }
+    }
+    if (Object.keys(lexiconMap).length > 0) {
+      formData.append('pronunciation_lexicon', JSON.stringify(lexiconMap))
+    }
 
     const job = await $fetch<DubbingJob>(`${config.public.apiBase}/api/jobs`, {
       method: 'POST',
@@ -460,15 +479,40 @@ async function submitJob() {
                   </div>
                   <div class="space-y-1">
                     <label for="translation_api_key" class="block text-xs text-gray-300">
-                      Clé API Cloud (Gemini / OpenAI / DeepL — optionnel)
+                      Clé API (OpenRouter / Gemini / OpenAI / DeepL / Compatible OpenAI — optionnel)
                     </label>
                     <UInput
                       id="translation_api_key"
                       v-model="translationApiKey"
                       type="password"
-                      placeholder="Clé utilisée uniquement pour cette tâche"
+                      placeholder="Clé utilisée uniquement pour cette tâche (laisser vide si sans clé)"
                       autocomplete="off"
                       class="w-full"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label for="hf_token" class="block text-xs text-gray-300">
+                      Token HuggingFace (optionnel — pour diarisation pyannote)
+                    </label>
+                    <UInput
+                      id="hf_token"
+                      v-model="hfToken"
+                      type="password"
+                      placeholder="hf_... (sinon fallback acoustique sans token)"
+                      autocomplete="off"
+                      class="w-full"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label for="pronunciation_lexicon" class="block text-xs text-gray-300">
+                      Lexique phonétique TTS (optionnel — un mot par ligne : mot=phonétique)
+                    </label>
+                    <UTextarea
+                      id="pronunciation_lexicon"
+                      v-model="pronunciationLexiconText"
+                      :rows="3"
+                      placeholder="Ngom=Ngôme&#10;Docker=dokeur"
+                      class="w-full text-xs"
                     />
                   </div>
                 </div>

@@ -30,6 +30,7 @@ class AnalyzeRequest(BaseModel):
     llm_base_url: Optional[str] = None
     llm_model: Optional[str] = None
     api_key: Optional[str] = None
+    hf_token: Optional[str] = None
 
 
 class SynthesizeRequest(BaseModel):
@@ -43,6 +44,7 @@ class SynthesizeRequest(BaseModel):
     max_speedup_ratio: Optional[float] = None
     ducking_db: Optional[float] = None
     burn_subtitles: bool = False
+    pronunciation_lexicon: Optional[dict[str, str]] = None
 
 
 class RegenerateSegmentRequest(BaseModel):
@@ -53,6 +55,7 @@ class RegenerateSegmentRequest(BaseModel):
     tts_engine: Optional[str] = None
     neutts_model: Optional[str] = None
     kokoro_voice: Optional[str] = None
+    pronunciation_lexicon: Optional[dict[str, str]] = None
 
 
 @app.get("/health")
@@ -76,6 +79,7 @@ def analyze(req: AnalyzeRequest):
             vocals_wav=vocals_wav,
             source_lang=req.source_lang,
             existing_subtitles=existing_subs,
+            hf_token=req.hf_token,
         )
         if req.subtitles_already_translated and existing_subs:
             for seg in segments:
@@ -119,6 +123,7 @@ def synthesize(req: SynthesizeRequest):
                 segments=req.segments,
                 target_lang=req.target_lang,
                 voice=req.kokoro_voice,
+                pronunciation_lexicon=req.pronunciation_lexicon,
             )
         else:
             synthesize_segments_with_neutts(
@@ -126,6 +131,8 @@ def synthesize(req: SynthesizeRequest):
                 speakers=req.speakers,
                 segments=req.segments,
                 neutts_model=req.neutts_model,
+                target_lang=req.target_lang,
+                pronunciation_lexicon=req.pronunciation_lexicon,
             )
 
         dubbed_video, mixed_wav, srt_path, updated_segments = time_stretch_and_mix(
@@ -159,6 +166,7 @@ def regenerate_segment(req: RegenerateSegmentRequest):
                 segments=[req.segment],
                 target_lang=req.target_lang,
                 voice=req.kokoro_voice,
+                pronunciation_lexicon=req.pronunciation_lexicon,
             )
         else:
             paths = synthesize_segments_with_neutts(
@@ -166,6 +174,8 @@ def regenerate_segment(req: RegenerateSegmentRequest):
                 speakers=req.speakers,
                 segments=[req.segment],
                 neutts_model=req.neutts_model,
+                target_lang=req.target_lang,
+                pronunciation_lexicon=req.pronunciation_lexicon,
             )
 
         if not paths:

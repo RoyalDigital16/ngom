@@ -33,6 +33,7 @@ def transcribe_and_diarize(
     vocals_wav: Path,
     source_lang: str,
     existing_subtitles: Optional[list[dict]] = None,
+    hf_token: Optional[str] = None,
 ) -> tuple[list[dict], list[dict]]:
     """
     1. Transcribe clean vocals with faster-whisper (unless subtitles were provided).
@@ -66,7 +67,7 @@ def transcribe_and_diarize(
             })
 
     # Speaker diarization (pyannote if HF_TOKEN is set, otherwise lightweight acoustic clustering)
-    diarize_turns = _run_diarization(vocals_wav)
+    diarize_turns = _run_diarization(vocals_wav, hf_token=hf_token)
     if diarize_turns:
         for seg in segments:
             seg["speaker_id"] = _match_speaker(seg["start"], seg["end"], diarize_turns)
@@ -132,8 +133,9 @@ def acoustic_fallback_diarization(vocals_wav: Path, segments: list[dict]) -> Non
         logger.warning("Acoustic diarization fallback skipped (%s)", exc)
 
 
-def _run_diarization(vocals_wav: Path) -> list[tuple[float, float, str]]:
-    if not settings.hf_token:
+def _run_diarization(vocals_wav: Path, hf_token: Optional[str] = None) -> list[tuple[float, float, str]]:
+    effective_token = (hf_token or settings.hf_token or "").strip()
+    if not effective_token:
         logger.info("HF_TOKEN not set; using acoustic diarization fallback.")
         return []
     try:
@@ -141,7 +143,7 @@ def _run_diarization(vocals_wav: Path) -> list[tuple[float, float, str]]:
 
         pipeline = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-3.1",
-            token=settings.hf_token,
+            token=effective_token,
         )
         diarization = pipeline(str(vocals_wav))
         turns = []

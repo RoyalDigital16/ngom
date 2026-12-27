@@ -9,9 +9,9 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
 - **Worker IA CPU (`worker/`)** : Python (`FastAPI`) :
   - Ingestion vidéo & sous-titres : `yt-dlp`, `ffmpeg`, `pysrt`, `webvtt-py`
   - Séparation voix / musique : `Demucs` (`htdemucs`, CPU)
-  - Transcription & Diarisation : `faster-whisper` (`int8` CPU) + `pyannote.audio`
-  - Traduction configurable : **Local** (Ollama / serveur compatible OpenAI) ou **Cloud** (Gemini, OpenAI, DeepL)
-  - Clonage vocal : **NeuTTS** (`neuphonic/neutts-mini-1` sur CPU, 9 langues)
+  - Transcription & Diarisation : `faster-whisper` (`int8` CPU) + `pyannote.audio` (avec `HF_TOKEN` statique ou dynamique, sinon fallback acoustique sans token)
+  - Traduction configurable : **Local / Compatible OpenAI** (Ollama, vLLM, LM Studio avec ou sans clé API), **OpenRouter**, **Gemini**, **OpenAI**, **DeepL**
+  - Clonage vocal & TTS avec normalisation phonétique (`num2words`, `phonemizer`, lexique, `[[mot|phonétique]]`, `ipa:...`) : **NeuTTS** (`neuphonic/neutts-mini-1` sur CPU) et **Kokoro ONNX**
   - Alignement & Mixage : `pyrubberband` (time-stretching sans changer le pitch), audio ducking & `ffmpeg`
 
 ## Démarrage rapide avec Docker
@@ -20,14 +20,15 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
    ```bash
    cp .env.example .env
    ```
-2. Configurer le moteur de traduction dans `.env` (`TRANSLATION_PROVIDER=local`, `gemini`, `openai` ou `deepl`).
+2. Configurer le moteur de traduction dans `.env` (`TRANSLATION_PROVIDER=local`, `openrouter`, `gemini`, `openai` ou `deepl`), ainsi que les options facultatives (`HF_TOKEN`, `OPENROUTER_API_KEY`, `LOCAL_LLM_API_KEY`, `PRONUNCIATION_LEXICON_PATH`).
+   > Tous ces paramètres (URL LLM, modèle, clé API, `HF_TOKEN`, lexique phonétique) peuvent aussi être saisis **après déploiement** directement dans la fenêtre **Paramètres** de l'interface web, par tâche et sans redémarrer les conteneurs.
 3. Lancer les services :
-   - **Avec LLM local (Ollama dans Docker)** :
+   - **Avec LLM local (Ollama dans Docker — décommenter `ollama` dans `docker-compose.yml`)** :
      ```bash
-     docker compose --profile local-llm up --build -d
-     docker compose exec ollama ollama pull qwen2.5:7b
+     docker compose up --build -d
+     docker compose exec ollama ollama pull llama3.2:3b
      ```
-   - **Avec une API Cloud (Gemini / OpenAI / DeepL)** :
+   - **Avec OpenRouter / OpenAI / Gemini / DeepL / serveur compatible OpenAI externe** :
      ```bash
      docker compose up --build -d
      ```
@@ -37,6 +38,53 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
    chmod +x scripts/smoke_test.sh
    ./scripts/smoke_test.sh
    ```
+
+## Test en local (sans Docker)
+
+Si vous souhaitez tester chaque service directement sur votre machine après téléchargement :
+
+### Prérequis système
+- **Python 3.11+**, **Rust (cargo)**, **Node.js 22+** (avec `npm`)
+- Outils audio/système : `ffmpeg`, `espeak-ng`, `rubberband-cli` (et `redis-server` optionnel)
+
+### 1. Lancer les tests unitaires
+```bash
+# Tests phonétiques (légers, sans dépendances lourdes)
+python3 -m unittest worker/tests/test_phonetics.py
+
+# Vérification compilation Python & Rust
+python3 -m compileall -q worker/app
+cargo check --manifest-path api/Cargo.toml
+```
+
+### 2. Démarrer les 3 services en local (3 terminaux)
+
+**Terminal 1 — Worker IA Python (`:8000`)**
+```bash
+cd worker
+python3 -m venv .venv && source .venv/bin/activate
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+pip install git+https://github.com/neuphonic/neutts.git || true
+mkdir -p /tmp/ngom_media
+MEDIA_DIR=/tmp/ngom_media uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+**Terminal 2 — API Rust (`:8080`)**
+```bash
+cd api
+MEDIA_DIR=/tmp/ngom_media WORKER_URL=http://localhost:8000 cargo run
+```
+*(Si Redis tourne en local, ajoutez `REDIS_URL=redis://127.0.0.1:6379`; sinon l'API bascule automatiquement sur la persistance disque `job.json`.)*
+
+**Terminal 3 — Frontend Nuxt (`:3000`)**
+```bash
+cd frontend
+npm install
+NUXT_PUBLIC_API_BASE=http://localhost:8080 npm run dev
+```
+
+Ouvrez ensuite [http://localhost:3000](http://localhost:3000).
 
 ## Déploiement sur Dokploy
 

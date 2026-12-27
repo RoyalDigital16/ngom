@@ -17,7 +17,8 @@ def translate_segments(
 ) -> list[dict]:
     """
     Translate each segment into target_lang using either:
-    - 'local': OpenAI-compatible local server (Ollama / vLLM / llama.cpp)
+    - 'local' / 'openai_compatible': OpenAI-compatible server (Ollama, vLLM, LM Studio, llama.cpp, etc.) with or without API key
+    - 'openrouter': OpenRouter unified API (https://openrouter.ai/api/v1)
     - 'openai': OpenAI Chat Completions API
     - 'gemini': Google Gemini API
     - 'deepl': DeepL API
@@ -29,22 +30,41 @@ def translate_segments(
         duration = max(0.5, seg["end"] - seg["start"])
         text = seg["original_text"]
 
-        if active_provider == "local":
+        if active_provider in ("local", "openai_compatible"):
+            resolved_key = (api_key or settings.local_llm_api_key or "").strip() or None
             translated = _translate_openai_compatible(
                 base_url=llm_base_url or settings.local_llm_base_url,
-                api_key=api_key or "ollama",
+                api_key=resolved_key,
                 model=llm_model or settings.local_llm_model,
                 text=text,
                 source_lang=source_lang,
                 target_lang=target_lang,
                 duration_sec=duration,
             )
+        elif active_provider == "openrouter":
+            key = (api_key or settings.openrouter_api_key or "").strip()
+            if not key:
+                raise ValueError("OPENROUTER_API_KEY is not configured.")
+            extra_headers = {
+                "HTTP-Referer": settings.openrouter_site_url,
+                "X-OpenRouter-Title": settings.openrouter_app_title,
+            }
+            translated = _translate_openai_compatible(
+                base_url=llm_base_url or "https://openrouter.ai/api/v1",
+                api_key=key,
+                model=llm_model or settings.openrouter_model,
+                text=text,
+                source_lang=source_lang,
+                target_lang=target_lang,
+                duration_sec=duration,
+                extra_headers=extra_headers,
+            )
         elif active_provider == "openai":
             key = api_key or settings.openai_api_key
             if not key:
                 raise ValueError("OPENAI_API_KEY is not configured.")
             translated = _translate_openai_compatible(
-                base_url="https://api.openai.com/v1",
+                base_url=llm_base_url or "https://api.openai.com/v1",
                 api_key=key,
                 model=llm_model or settings.openai_model,
                 text=text,
@@ -87,15 +107,22 @@ def _dubbing_prompt(text: str, source_lang: str, target_lang: str, duration_sec:
 
 def _translate_openai_compatible(
     base_url: str,
-    api_key: str,
+    api_key: str | None,
     model: str,
     text: str,
     source_lang: str,
     target_lang: str,
     duration_sec: float,
+    extra_headers: dict[str, str] | None = None,
 ) -> str:
     url = f"{base_url.rstrip('/')}/chat/completions"
-    headers = {"Authorization": f"Bearer {api_key}"}
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if api_key and api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    if extra_headers:
+        for k, v in extra_headers.items():
+            if v:
+                headers[k] = v
     payload = {
         "model": model,
         "temperature": 0.3,

@@ -25,6 +25,7 @@ export interface TranscriptSegment {
   speaker_id: string
   original_text: string
   translated_text: string
+  phonetic_text?: string | null
   speed_ratio: number | null
 }
 
@@ -52,6 +53,7 @@ export interface DubbingJob {
   burn_subtitles: boolean
   max_speedup_ratio: number | null
   ducking_db: number | null
+  pronunciation_lexicon?: Record<string, string> | null
   error: string | null
   created_at: string
   updated_at: string

@@ -33,6 +33,11 @@ services:
       - TRANSLATION_PROVIDER=${TRANSLATION_PROVIDER:-local}
       - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://ollama:11434/v1}
       - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-llama3.2:3b}
+      - LOCAL_LLM_API_KEY=${LOCAL_LLM_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openrouter/auto}
+      - OPENROUTER_SITE_URL=${OPENROUTER_SITE_URL:-https://github.com/RoyalDigital16/ngom}
+      - OPENROUTER_APP_TITLE=${OPENROUTER_APP_TITLE:-Ngom}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
@@ -47,6 +52,7 @@ services:
       - KOKORO_VOICES_PATH=${KOKORO_VOICES_PATH:-/root/.cache/kokoro/voices-v1.0.bin}
       - KOKORO_VOICE=${KOKORO_VOICE:-ff_siwis}
       - HF_TOKEN=${HF_TOKEN:-}
+      - PRONUNCIATION_LEXICON_PATH=${PRONUNCIATION_LEXICON_PATH:-}
       - MAX_SPEEDUP_RATIO=${MAX_SPEEDUP_RATIO:-1.30}
       - DUCKING_DB=${DUCKING_DB:--3.0}
     volumes:

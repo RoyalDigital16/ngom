@@ -7,6 +7,7 @@ import numpy as np
 import soundfile as sf
 
 from app.config import settings
+from app.pipeline.phonetics import resolve_segment_tts_input
 
 logger = logging.getLogger(__name__)
 _tts_engines: dict[str, object] = {}
@@ -65,10 +66,12 @@ def synthesize_segments_with_neutts(
     speakers: list[dict],
     segments: list[dict],
     neutts_model: Optional[str] = None,
+    target_lang: str = "fr",
+    pronunciation_lexicon: Optional[dict[str, str]] = None,
 ) -> list[Path]:
     """
     Clone each speaker's voice using their reference WAV + reference text via NeuTTS,
-    and synthesize each translated segment into job_dir/tts/seg_<id>.wav.
+    and synthesize each translated segment into job_dir/tts/seg_<id>.wav with phonetic normalization.
     """
     tts_dir = job_dir / "tts"
     tts_dir.mkdir(parents=True, exist_ok=True)
@@ -89,10 +92,15 @@ def synthesize_segments_with_neutts(
     for seg in segments:
         seg_id = seg["id"]
         spk_id = seg["speaker_id"]
-        text = seg.get("translated_text") or seg.get("original_text", "")
+        tts_text, _ = resolve_segment_tts_input(
+            seg,
+            target_lang=target_lang,
+            custom_lexicon=pronunciation_lexicon,
+            allow_ipa=False,
+        )
         out_path = tts_dir / f"seg_{seg_id:04d}.wav"
 
-        chunks = chunk_text_for_neutts(text)
+        chunks = chunk_text_for_neutts(tts_text)
         if not chunks:
             continue
 

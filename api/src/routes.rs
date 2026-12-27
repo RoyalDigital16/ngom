@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -53,6 +54,8 @@ pub async fn create_job(
     let mut llm_base_url: Option<String> = None;
     let mut llm_model: Option<String> = None;
     let mut api_key: Option<String> = None;
+    let mut hf_token: Option<String> = None;
+    let mut pronunciation_lexicon: Option<HashMap<String, String>> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -133,6 +136,12 @@ pub async fn create_job(
                     api_key = Some(val);
                 }
             }
+            "hf_token" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    hf_token = Some(val);
+                }
+            }
             "max_speedup_ratio" => {
                 if let Ok(v) = field.text().await.unwrap_or_default().trim().parse::<f64>() {
                     max_speedup_ratio = Some(v.clamp(1.0, 2.0));
@@ -141,6 +150,16 @@ pub async fn create_job(
             "ducking_db" => {
                 if let Ok(v) = field.text().await.unwrap_or_default().trim().parse::<f64>() {
                     ducking_db = Some(v.clamp(-24.0, 0.0));
+                }
+            }
+            "pronunciation_lexicon" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    if let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&val) {
+                        if !map.is_empty() {
+                            pronunciation_lexicon = Some(map);
+                        }
+                    }
                 }
             }
             "video" => {
@@ -234,6 +253,7 @@ pub async fn create_job(
         burn_subtitles,
         max_speedup_ratio,
         ducking_db,
+        pronunciation_lexicon,
         error: None,
         created_at: now,
         updated_at: now,
@@ -253,6 +273,7 @@ pub async fn create_job(
         llm_base_url,
         llm_model,
         api_key,
+        hf_token,
     };
 
     let state_clone = state.clone();
@@ -313,6 +334,9 @@ pub async fn update_segments(
         if let Some(speakers) = payload.speakers {
             job.speakers = speakers;
         }
+        if let Some(lexicon) = payload.pronunciation_lexicon {
+            job.pronunciation_lexicon = Some(lexicon);
+        }
         job.segments = payload.segments;
         job.updated_at = Utc::now();
         job.clone()
@@ -351,6 +375,7 @@ pub async fn trigger_render(
         max_speedup_ratio: job.max_speedup_ratio,
         ducking_db: job.ducking_db,
         burn_subtitles: job.burn_subtitles,
+        pronunciation_lexicon: job.pronunciation_lexicon.clone(),
     };
 
     let state_clone = state.clone();
@@ -388,6 +413,7 @@ pub async fn regenerate_segment(
         tts_engine: job.tts_engine.clone(),
         neutts_model: job.neutts_model.clone(),
         kokoro_voice: job.kokoro_voice.clone(),
+        pronunciation_lexicon: job.pronunciation_lexicon.clone(),
     };
 
     let url = format!("{}/regenerate_segment", state.config.worker_url);

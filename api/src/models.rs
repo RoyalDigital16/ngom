@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,8 @@ pub struct TranscriptSegment {
     pub speaker_id: String,
     pub original_text: String,
     pub translated_text: String,
+    #[serde(default)]
+    pub phonetic_text: Option<String>,
     pub speed_ratio: Option<f64>,
 }
 
@@ -69,6 +73,8 @@ pub struct DubbingJob {
     pub max_speedup_ratio: Option<f64>,
     #[serde(default)]
     pub ducking_db: Option<f64>,
+    #[serde(default)]
+    pub pronunciation_lexicon: Option<HashMap<String, String>>,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -78,6 +84,8 @@ pub struct DubbingJob {
 pub struct UpdateSegmentsRequest {
     pub speakers: Option<Vec<SpeakerProfile>>,
     pub segments: Vec<TranscriptSegment>,
+    #[serde(default)]
+    pub pronunciation_lexicon: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -93,6 +101,7 @@ pub struct WorkerAnalyzeRequest {
     pub llm_base_url: Option<String>,
     pub llm_model: Option<String>,
     pub api_key: Option<String>,
+    pub hf_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +123,7 @@ pub struct WorkerSynthesizeRequest {
     pub max_speedup_ratio: Option<f64>,
     pub ducking_db: Option<f64>,
     pub burn_subtitles: bool,
+    pub pronunciation_lexicon: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +143,7 @@ pub struct WorkerRegenerateSegmentRequest {
     pub tts_engine: Option<String>,
     pub neutts_model: Option<String>,
     pub kokoro_voice: Option<String>,
+    pub pronunciation_lexicon: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize)]
