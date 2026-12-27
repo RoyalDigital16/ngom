@@ -37,3 +37,15 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
    chmod +x scripts/smoke_test.sh
    ./scripts/smoke_test.sh
    ```
+
+## Déploiement sur Dokploy
+
+Utilisez le fichier dédié [docker-compose.dokploy.yml](docker-compose.dokploy.yml) (configuré avec `dokploy-network`, `expose` sans conflit de ports et labels Traefik Let's Encrypt) :
+
+1. Dans **Dokploy**, créez un service **Docker Compose** pointant sur ce dépôt avec **Compose Path** = `docker-compose.dokploy.yml`.
+2. Définissez dans l'onglet **Environment** :
+   - `FRONTEND_DOMAIN=ngom.votre-domaine.com`
+   - `API_DOMAIN=api.ngom.votre-domaine.com`
+   - `NUXT_PUBLIC_API_BASE=https://api.ngom.votre-domaine.com`
+   - Vos variables de traduction (`TRANSLATION_PROVIDER`, `GEMINI_API_KEY`, `HF_TOKEN`, etc.).
+3. Cliquez sur **Deploy**.
