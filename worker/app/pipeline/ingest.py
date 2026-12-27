@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -44,8 +45,12 @@ def ingest_media(
             ])
     elif source_url:
         # yt-dlp handles both YouTube URLs and direct video links
-        cmd = [
-            "yt-dlp",
+        ytdlp = shutil.which("yt-dlp")
+        if ytdlp:
+            cmd = [ytdlp]
+        else:
+            cmd = [sys.executable, "-m", "yt_dlp"]
+        cmd += [
             "--no-playlist",
             "--js-runtimes", "node",
             "--remote-components", "ejs:github",

@@ -1,4 +1,6 @@
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from app.config import settings
@@ -12,8 +14,12 @@ def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Pat
     sep_out = job_dir / "separated"
     sep_out.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        "demucs",
+    demucs_bin = shutil.which("demucs")
+    if demucs_bin:
+        cmd = [demucs_bin]
+    else:
+        cmd = [sys.executable, "-m", "demucs"]
+    cmd += [
         "--two-stems=vocals",
         "-n", settings.demucs_model,
         "--device", "cpu",
