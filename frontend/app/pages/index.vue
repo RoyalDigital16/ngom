@@ -49,6 +49,8 @@ const kokoroVoices = [
 
 const isSubmitting = ref(false)
 const errorMsg = ref<string | null>(null)
+const isWarmingUp = ref(false)
+const warmupMsg = ref<string | null>(null)
 const urlTouched = ref(false)
 const recentJobs = ref<DubbingJob[]>([])
 
@@ -66,6 +68,23 @@ async function deleteJob(id: string) {
     recentJobs.value = recentJobs.value.filter((j) => j.id !== id)
   } catch {
     // ignore
+  }
+}
+
+async function warmupModels() {
+  isWarmingUp.value = true
+  warmupMsg.value = null
+  try {
+    const res = await $fetch<{ status: string; details?: Record<string, string> }>(
+      `${config.public.apiBase}/api/setup/warmup`,
+      { method: 'POST' },
+    )
+    warmupMsg.value = `Téléchargement terminé : ${JSON.stringify(res.details ?? res)}`
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erreur lors du téléchargement.'
+    warmupMsg.value = message
+  } finally {
+    isWarmingUp.value = false
   }
 }
 
@@ -655,6 +674,23 @@ async function submitJob() {
                       class="w-full text-xs"
                     />
                   </div>
+                </div>
+
+                <div class="border-t border-gray-800 pt-3 space-y-2">
+                  <p class="text-xs font-medium text-gray-300">
+                    Télécharger les modèles requis (Whisper, Kokoro) pour éviter les délais au premier rendu
+                  </p>
+                  <UButton
+                    type="button"
+                    color="neutral"
+                    variant="soft"
+                    icon="i-lucide-download"
+                    :loading="isWarmingUp"
+                    @click="warmupModels"
+                  >
+                    Télécharger les modèles
+                  </UButton>
+                  <p v-if="warmupMsg" class="text-xs text-gray-400 break-all">{{ warmupMsg }}</p>
                 </div>
 
                 <div class="flex justify-end pt-2">

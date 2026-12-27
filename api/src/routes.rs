@@ -544,3 +544,22 @@ pub async fn serve_media(
         .body(Body::from(bytes))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
+
+
+pub async fn warmup(
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let url = format!("{}/warmup", state.config.worker_url);
+    let resp = state
+        .http
+        .post(&url)
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err((StatusCode::BAD_GATEWAY, body));
+    }
+    Ok((StatusCode::OK, body))
+}

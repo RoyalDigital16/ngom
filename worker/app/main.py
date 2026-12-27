@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.config import settings
 from app.pipeline.ingest import ingest_media
 from app.pipeline.separate import separate_vocals_and_music
-from app.pipeline.transcribe import transcribe_and_diarize
+from app.pipeline.transcribe import transcribe_and_diarize, get_whisper
 from app.pipeline.translate import translate_segments
 from app.pipeline.tts_kokoro import synthesize_segments_with_kokoro
 from app.pipeline.tts_neutts import synthesize_segments_with_neutts
@@ -63,6 +63,25 @@ class RegenerateSegmentRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "ngom-worker-cpu"}
+
+
+@app.post("/warmup")
+def warmup():
+    result = {"whisper": None, "kokoro": None}
+    try:
+        get_whisper()
+        result["whisper"] = "ok"
+    except Exception as exc:
+        result["whisper"] = f"error: {exc}"
+    try:
+        from app.pipeline.tts_kokoro import get_kokoro_engine
+
+        get_kokoro_engine()
+        result["kokoro"] = "ok"
+    except Exception as exc:
+        result["kokoro"] = f"error: {exc}"
+    status = "ok" if all(v == "ok" for v in result.values()) else "partial"
+    return {"status": status, "details": result}
 
 
 @app.post("/analyze")
