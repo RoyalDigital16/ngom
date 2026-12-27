@@ -47,7 +47,9 @@ export interface DubbingJob {
   subtitle_srt_url: string | null
   subtitles_already_translated: boolean
   tts_engine: string | null
+  neutts_model: string | null
   kokoro_voice: string | null
+  burn_subtitles: boolean
   max_speedup_ratio: number | null
   ducking_db: number | null
   error: string | null

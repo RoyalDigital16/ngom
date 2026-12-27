@@ -60,7 +60,11 @@ pub struct DubbingJob {
     #[serde(default)]
     pub tts_engine: Option<String>,
     #[serde(default)]
+    pub neutts_model: Option<String>,
+    #[serde(default)]
     pub kokoro_voice: Option<String>,
+    #[serde(default)]
+    pub burn_subtitles: bool,
     #[serde(default)]
     pub max_speedup_ratio: Option<f64>,
     #[serde(default)]
@@ -86,6 +90,9 @@ pub struct WorkerAnalyzeRequest {
     pub target_lang: String,
     pub translation_provider: String,
     pub subtitles_already_translated: bool,
+    pub llm_base_url: Option<String>,
+    pub llm_model: Option<String>,
+    pub api_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,9 +109,11 @@ pub struct WorkerSynthesizeRequest {
     pub speakers: Vec<SpeakerProfile>,
     pub segments: Vec<TranscriptSegment>,
     pub tts_engine: Option<String>,
+    pub neutts_model: Option<String>,
     pub kokoro_voice: Option<String>,
     pub max_speedup_ratio: Option<f64>,
     pub ducking_db: Option<f64>,
+    pub burn_subtitles: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,6 +131,7 @@ pub struct WorkerRegenerateSegmentRequest {
     pub speakers: Vec<SpeakerProfile>,
     pub segment: TranscriptSegment,
     pub tts_engine: Option<String>,
+    pub neutts_model: Option<String>,
     pub kokoro_voice: Option<String>,
 }
 

@@ -143,13 +143,14 @@ def time_stretch_and_mix(
     segments: list[dict],
     max_speedup_ratio: Optional[float] = None,
     ducking_db: Optional[float] = None,
+    burn_subtitles: bool = False,
 ) -> tuple[Path, Path, Path, list[dict]]:
     """
     1. Enforce minimum cue duration (0.30s) and align each cue to [start, end].
     2. Time-stretch cues exceeding their slot (pyrubberband + ffmpeg atempo fallback).
     3. Apply 20ms fade-in/out smoothing and save ready cues.
     4. Stream-mix vocals + accompaniment in 30s blocks (low RAM for 10h+ videos).
-    5. Mux final audio onto original video and export translated .srt.
+    5. Export translated .srt and mux final audio (with optional hardsubs) onto original video.
     """
     tts_dir = job_dir / "tts"
     with sf.SoundFile(str(accompaniment_wav), mode="r") as bg_info:
@@ -215,26 +216,39 @@ def time_stretch_and_mix(
     mixed_wav = job_dir / "mixed_dub.wav"
     stream_mix_blocks(accompaniment_wav, mixed_wav, placed_cues, effective_ducking_db)
 
+    srt_path = job_dir / "dubbed.srt"
+    _write_srt(srt_path, segments)
+
     dubbed_video = job_dir / "dubbed.mp4"
+    ffmpeg_cmd = [
+        "ffmpeg", "-y",
+        "-i", str(original_video),
+        "-i", str(mixed_wav),
+    ]
+    if burn_subtitles:
+        escaped_srt = str(srt_path).replace("\\", "\\\\").replace(":", "\\:")
+        ffmpeg_cmd.extend([
+            "-vf", f"subtitles={escaped_srt}",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "22",
+        ])
+    else:
+        ffmpeg_cmd.extend(["-c:v", "copy"])
+
+    ffmpeg_cmd.extend([
+        "-c:a", "aac",
+        "-map", "0:v:0",
+        "-map", "1:a:0",
+        "-shortest",
+        str(dubbed_video),
+    ])
     subprocess.run(
-        [
-            "ffmpeg", "-y",
-            "-i", str(original_video),
-            "-i", str(mixed_wav),
-            "-c:v", "copy",
-            "-c:a", "aac",
-            "-map", "0:v:0",
-            "-map", "1:a:0",
-            "-shortest",
-            str(dubbed_video),
-        ],
+        ffmpeg_cmd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=True,
     )
-
-    srt_path = job_dir / "dubbed.srt"
-    _write_srt(srt_path, segments)
 
     return dubbed_video, mixed_wav, srt_path, segments
 

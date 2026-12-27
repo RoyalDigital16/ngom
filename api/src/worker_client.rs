@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::Utc;
+use redis::aio::MultiplexedConnection;
 use tokio::fs;
 use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
@@ -13,24 +14,61 @@ use crate::models::{
     WorkerSynthesizeResponse,
 };
 
+const REDIS_JOBS_HASH: &str = "ngom:jobs";
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: AppConfig,
     pub jobs: Arc<RwLock<HashMap<String, DubbingJob>>>,
     pub http: reqwest::Client,
     pub events_tx: broadcast::Sender<DubbingJob>,
+    pub redis_conn: Option<MultiplexedConnection>,
 }
 
 impl AppState {
     pub async fn new(config: AppConfig) -> Self {
-        let jobs = Self::load_jobs_from_disk(&config.media_dir).await;
-        info!("Loaded {} existing dubbing job(s) from disk", jobs.len());
+        let mut jobs = Self::load_jobs_from_disk(&config.media_dir).await;
+
+        let redis_conn = if let Some(ref url) = config.redis_url {
+            match redis::Client::open(url.as_str()) {
+                Ok(client) => match client.get_multiplexed_async_connection().await {
+                    Ok(mut con) => {
+                        info!("Connected to Redis at {}", url);
+                        if let Ok(entries) = redis::cmd("HGETALL")
+                            .arg(REDIS_JOBS_HASH)
+                            .query_async::<HashMap<String, String>>(&mut con)
+                            .await
+                        {
+                            for (id, raw) in entries {
+                                if let Ok(job) = serde_json::from_str::<DubbingJob>(&raw) {
+                                    jobs.entry(id).or_insert(job);
+                                }
+                            }
+                        }
+                        Some(con)
+                    }
+                    Err(e) => {
+                        warn!("Redis connection failed ({}); using disk-only persistence.", e);
+                        None
+                    }
+                },
+                Err(e) => {
+                    warn!("Invalid REDIS_URL ({}); using disk-only persistence.", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        info!("Loaded {} existing dubbing job(s)", jobs.len());
         let (events_tx, _) = broadcast::channel(128);
         Self {
             config,
             jobs: Arc::new(RwLock::new(jobs)),
             http: reqwest::Client::new(),
             events_tx,
+            redis_conn,
         }
     }
 
@@ -63,9 +101,32 @@ impl AppState {
         }
         let job_file = job_dir.join("job.json");
         if let Ok(json) = serde_json::to_string_pretty(job) {
-            if let Err(e) = fs::write(&job_file, json).await {
+            if let Err(e) = fs::write(&job_file, &json).await {
                 warn!("Failed to persist {:?}: {}", job_file, e);
             }
+            if let Some(ref con) = self.redis_conn {
+                let mut con = con.clone();
+                if let Err(e) = redis::cmd("HSET")
+                    .arg(REDIS_JOBS_HASH)
+                    .arg(&job.id)
+                    .arg(&json)
+                    .exec_async(&mut con)
+                    .await
+                {
+                    warn!("Failed to persist job {} to Redis: {}", job.id, e);
+                }
+            }
+        }
+    }
+
+    pub async fn remove_job_from_redis(&self, job_id: &str) {
+        if let Some(ref con) = self.redis_conn {
+            let mut con = con.clone();
+            let _ = redis::cmd("HDEL")
+                .arg(REDIS_JOBS_HASH)
+                .arg(job_id)
+                .exec_async(&mut con)
+                .await;
         }
     }
 
@@ -123,19 +184,29 @@ pub async fn run_analyze_pipeline(
                 Ok(data) => {
                     let speakers = data.speakers.clone();
                     let segments = data.segments.clone();
-                    let (target_lang, tts_engine, kokoro_voice, max_speedup_ratio, ducking_db) = {
+                    let (
+                        target_lang,
+                        tts_engine,
+                        neutts_model,
+                        kokoro_voice,
+                        max_speedup_ratio,
+                        ducking_db,
+                        burn_subtitles,
+                    ) = {
                         let jobs = state.jobs.read().await;
                         jobs.get(&job_id)
                             .map(|j| {
                                 (
                                     j.target_lang.clone(),
                                     j.tts_engine.clone(),
+                                    j.neutts_model.clone(),
                                     j.kokoro_voice.clone(),
                                     j.max_speedup_ratio,
                                     j.ducking_db,
+                                    j.burn_subtitles,
                                 )
                             })
-                            .unwrap_or_else(|| ("fr".to_string(), None, None, None, None))
+                            .unwrap_or_else(|| ("fr".to_string(), None, None, None, None, None, false))
                     };
 
                     state
@@ -158,9 +229,11 @@ pub async fn run_analyze_pipeline(
                             speakers,
                             segments,
                             tts_engine,
+                            neutts_model,
                             kokoro_voice,
                             max_speedup_ratio,
                             ducking_db,
+                            burn_subtitles,
                         };
                         run_synthesize_pipeline(state, job_id, synth_req).await;
                     }
@@ -208,7 +281,7 @@ pub async fn run_synthesize_pipeline(
         .update_job(&job_id, |job| {
             job.status = JobStatus::Synthesizing;
             job.progress = 75;
-            job.current_step = "Clonage vocal NeuTTS et mixage audio/vidéo...".to_string();
+            job.current_step = "Synthèse vocale et mixage audio/vidéo...".to_string();
         })
         .await;
 

@@ -13,16 +13,27 @@ const sourceLang = ref('auto')
 const targetLang = ref('fr')
 const translationProvider = ref('local')
 const ttsEngine = ref('neutts')
+const neuttsModel = ref('neuphonic/neutts-mini-1')
 const kokoroVoice = ref('ff_siwis')
 const subtitlesAlreadyTranslated = ref(false)
+const burnSubtitles = ref(false)
 const autoRender = ref(false)
 const settingsOpen = ref(false)
 const maxSpeedupRatio = ref(1.3)
 const duckingDb = ref(-3.0)
+const llmBaseUrl = ref('')
+const llmModel = ref('')
+const translationApiKey = ref('')
 
 const ttsEngines = [
   { label: 'NeuTTS (clonage vocal multi-voix)', value: 'neutts' },
   { label: 'Kokoro ONNX (rapide CPU, voix fixes)', value: 'kokoro' },
+]
+
+const neuttsModels = [
+  { label: 'NeuTTS Mini 1 (80 Mo, 9 langues — recommandé CPU)', value: 'neuphonic/neutts-mini-1' },
+  { label: 'NeuTTS Nano (120M, CPU temps réel)', value: 'neuphonic/neutts-nano' },
+  { label: 'NeuTTS Air (GGUF, haute fidélité)', value: 'neuphonic/neutts-air' },
 ]
 
 const kokoroVoices = [
@@ -119,12 +130,18 @@ async function submitJob() {
     formData.append('translation_provider', translationProvider.value)
     formData.append('subtitles_already_translated', String(subtitlesAlreadyTranslated.value))
     formData.append('tts_engine', ttsEngine.value)
-    if (ttsEngine.value === 'kokoro') {
+    if (ttsEngine.value === 'neutts') {
+      formData.append('neutts_model', neuttsModel.value)
+    } else if (ttsEngine.value === 'kokoro') {
       formData.append('kokoro_voice', kokoroVoice.value)
     }
+    formData.append('burn_subtitles', String(burnSubtitles.value))
     formData.append('auto_render', String(autoRender.value))
     formData.append('max_speedup_ratio', String(maxSpeedupRatio.value))
     formData.append('ducking_db', String(duckingDb.value))
+    if (llmBaseUrl.value.trim()) formData.append('llm_base_url', llmBaseUrl.value.trim())
+    if (llmModel.value.trim()) formData.append('llm_model', llmModel.value.trim())
+    if (translationApiKey.value.trim()) formData.append('api_key', translationApiKey.value.trim())
 
     const job = await $fetch<DubbingJob>(`${config.public.apiBase}/api/jobs`, {
       method: 'POST',
@@ -301,7 +318,20 @@ async function submitJob() {
           </div>
         </div>
 
-        <div v-if="ttsEngine === 'kokoro'" class="space-y-1.5">
+        <div v-if="ttsEngine === 'neutts'" class="space-y-1.5">
+          <label for="neutts_model" class="block text-sm font-medium text-gray-200">
+            Variant NeuTTS
+          </label>
+          <USelect
+            id="neutts_model"
+            v-model="neuttsModel"
+            name="neutts_model"
+            :items="neuttsModels"
+            class="w-full"
+          />
+        </div>
+
+        <div v-else-if="ttsEngine === 'kokoro'" class="space-y-1.5">
           <label for="kokoro_voice" class="block text-sm font-medium text-gray-200">
             Voix Kokoro ONNX
           </label>
@@ -312,6 +342,19 @@ async function submitJob() {
             :items="kokoroVoices"
             class="w-full"
           />
+        </div>
+
+        <!-- Burn Subtitles (Hardsubs) Toggle -->
+        <div class="flex items-center justify-between rounded-lg border border-gray-800 bg-gray-950/60 p-3">
+          <div>
+            <label for="burn_subtitles" class="text-sm font-medium text-gray-200">
+              Incruster les sous-titres dans la vidéo (hardsubs)
+            </label>
+            <p class="text-xs text-gray-400">
+              Optionnel : grave les sous-titres traduits dans le MP4 via FFmpeg (sinon copie vidéo sans perte).
+            </p>
+          </div>
+          <USwitch id="burn_subtitles" v-model="burnSubtitles" name="burn_subtitles" />
         </div>
 
         <!-- Studio Review Toggle -->
@@ -344,12 +387,12 @@ async function submitJob() {
               color="neutral"
               icon="i-lucide-sliders-horizontal"
             >
-              Paramètres audio ({{ maxSpeedupRatio }}x / {{ duckingDb }} dB)
+              Paramètres ({{ maxSpeedupRatio }}x / {{ duckingDb }} dB)
             </UButton>
 
             <template #content>
               <div class="p-6 space-y-4 bg-gray-900 text-gray-100">
-                <h2 class="text-lg font-semibold text-white">Paramètres audio &amp; mixage</h2>
+                <h2 class="text-lg font-semibold text-white">Paramètres audio &amp; traduction</h2>
                 <div class="space-y-1.5">
                   <label for="max_speedup_ratio" class="block text-sm font-medium text-gray-200">
                     Accélération maximale des phrases longues ({{ maxSpeedupRatio }}x)
@@ -381,6 +424,53 @@ async function submitJob() {
                     step="0.5"
                     class="w-full accent-primary-500"
                   >
+                </div>
+
+                <div class="border-t border-gray-800 pt-3 space-y-3">
+                  <p class="text-xs font-medium text-gray-300">
+                    Surcharges dynamiques (non sauvegardées sur disque)
+                  </p>
+                  <div class="space-y-1">
+                    <label for="llm_base_url" class="block text-xs text-gray-300">
+                      URL Ollama / OpenAI-compatible (optionnel)
+                    </label>
+                    <UInput
+                      id="llm_base_url"
+                      v-model="llmBaseUrl"
+                      placeholder="http://ollama:11434/v1"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      class="w-full"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label for="llm_model" class="block text-xs text-gray-300">
+                      Modèle LLM (optionnel)
+                    </label>
+                    <UInput
+                      id="llm_model"
+                      v-model="llmModel"
+                      placeholder="llama3.2:3b / gemini-2.5-flash"
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      class="w-full"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <label for="translation_api_key" class="block text-xs text-gray-300">
+                      Clé API Cloud (Gemini / OpenAI / DeepL — optionnel)
+                    </label>
+                    <UInput
+                      id="translation_api_key"
+                      v-model="translationApiKey"
+                      type="password"
+                      placeholder="Clé utilisée uniquement pour cette tâche"
+                      autocomplete="off"
+                      class="w-full"
+                    />
+                  </div>
                 </div>
 
                 <div class="flex justify-end pt-2">

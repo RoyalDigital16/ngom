@@ -45,9 +45,14 @@ pub async fn create_job(
     let mut auto_render = false;
     let mut subtitles_already_translated = false;
     let mut tts_engine: Option<String> = None;
+    let mut neutts_model: Option<String> = None;
     let mut kokoro_voice: Option<String> = None;
+    let mut burn_subtitles = false;
     let mut max_speedup_ratio: Option<f64> = None;
     let mut ducking_db: Option<f64> = None;
+    let mut llm_base_url: Option<String> = None;
+    let mut llm_model: Option<String> = None;
+    let mut api_key: Option<String> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -94,10 +99,38 @@ pub async fn create_job(
                     tts_engine = Some(val);
                 }
             }
+            "neutts_model" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    neutts_model = Some(val);
+                }
+            }
             "kokoro_voice" => {
                 let val = field.text().await.unwrap_or_default().trim().to_string();
                 if !val.is_empty() {
                     kokoro_voice = Some(val);
+                }
+            }
+            "burn_subtitles" => {
+                let val = field.text().await.unwrap_or_default().trim().to_lowercase();
+                burn_subtitles = val == "true" || val == "1";
+            }
+            "llm_base_url" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    llm_base_url = Some(val);
+                }
+            }
+            "llm_model" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    llm_model = Some(val);
+                }
+            }
+            "api_key" => {
+                let val = field.text().await.unwrap_or_default().trim().to_string();
+                if !val.is_empty() {
+                    api_key = Some(val);
                 }
             }
             "max_speedup_ratio" => {
@@ -196,7 +229,9 @@ pub async fn create_job(
         subtitle_srt_url: None,
         subtitles_already_translated,
         tts_engine: tts_engine.clone(),
+        neutts_model: neutts_model.clone(),
         kokoro_voice: kokoro_voice.clone(),
+        burn_subtitles,
         max_speedup_ratio,
         ducking_db,
         error: None,
@@ -215,6 +250,9 @@ pub async fn create_job(
         target_lang,
         translation_provider,
         subtitles_already_translated,
+        llm_base_url,
+        llm_model,
+        api_key,
     };
 
     let state_clone = state.clone();
@@ -255,6 +293,7 @@ pub async fn delete_job(
     if removed.is_none() {
         return Err((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()));
     }
+    state.remove_job_from_redis(&job_id).await;
     let job_dir = state.config.media_dir.join(&job_id);
     let _ = fs::remove_dir_all(job_dir).await;
     Ok((StatusCode::OK, Json(serde_json::json!({ "deleted": job_id }))))
@@ -307,9 +346,11 @@ pub async fn trigger_render(
         speakers: job.speakers.clone(),
         segments: job.segments.clone(),
         tts_engine: job.tts_engine.clone(),
+        neutts_model: job.neutts_model.clone(),
         kokoro_voice: job.kokoro_voice.clone(),
         max_speedup_ratio: job.max_speedup_ratio,
         ducking_db: job.ducking_db,
+        burn_subtitles: job.burn_subtitles,
     };
 
     let state_clone = state.clone();
@@ -345,6 +386,7 @@ pub async fn regenerate_segment(
         speakers: job.speakers.clone(),
         segment,
         tts_engine: job.tts_engine.clone(),
+        neutts_model: job.neutts_model.clone(),
         kokoro_voice: job.kokoro_voice.clone(),
     };
 

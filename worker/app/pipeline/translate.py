@@ -11,6 +11,9 @@ def translate_segments(
     source_lang: str,
     target_lang: str,
     provider: str | None = None,
+    llm_base_url: str | None = None,
+    llm_model: str | None = None,
+    api_key: str | None = None,
 ) -> list[dict]:
     """
     Translate each segment into target_lang using either:
@@ -28,34 +31,39 @@ def translate_segments(
 
         if active_provider == "local":
             translated = _translate_openai_compatible(
-                base_url=settings.local_llm_base_url,
-                api_key="ollama",
-                model=settings.local_llm_model,
+                base_url=llm_base_url or settings.local_llm_base_url,
+                api_key=api_key or "ollama",
+                model=llm_model or settings.local_llm_model,
                 text=text,
                 source_lang=source_lang,
                 target_lang=target_lang,
                 duration_sec=duration,
             )
         elif active_provider == "openai":
-            if not settings.openai_api_key:
+            key = api_key or settings.openai_api_key
+            if not key:
                 raise ValueError("OPENAI_API_KEY is not configured.")
             translated = _translate_openai_compatible(
                 base_url="https://api.openai.com/v1",
-                api_key=settings.openai_api_key,
-                model=settings.openai_model,
+                api_key=key,
+                model=llm_model or settings.openai_model,
                 text=text,
                 source_lang=source_lang,
                 target_lang=target_lang,
                 duration_sec=duration,
             )
         elif active_provider == "gemini":
-            if not settings.gemini_api_key:
+            key = api_key or settings.gemini_api_key
+            if not key:
                 raise ValueError("GEMINI_API_KEY is not configured.")
-            translated = _translate_gemini(text, source_lang, target_lang, duration)
+            translated = _translate_gemini(
+                text, source_lang, target_lang, duration, api_key=key, model=llm_model
+            )
         elif active_provider == "deepl":
-            if not settings.deepl_api_key:
+            key = api_key or settings.deepl_api_key
+            if not key:
                 raise ValueError("DEEPL_API_KEY is not configured.")
-            translated = _translate_deepl(text, target_lang)
+            translated = _translate_deepl(text, target_lang, api_key=key)
         else:
             raise ValueError(f"Unsupported translation provider: {active_provider}")
 
@@ -105,10 +113,19 @@ def _translate_openai_compatible(
         return data["choices"][0]["message"]["content"]
 
 
-def _translate_gemini(text: str, source_lang: str, target_lang: str, duration_sec: float) -> str:
+def _translate_gemini(
+    text: str,
+    source_lang: str,
+    target_lang: str,
+    duration_sec: float,
+    api_key: str | None = None,
+    model: str | None = None,
+) -> str:
+    key = api_key or settings.gemini_api_key
+    mdl = model or settings.gemini_model
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+        f"{mdl}:generateContent?key={key}"
     )
     payload = {
         "contents": [
@@ -123,14 +140,15 @@ def _translate_gemini(text: str, source_lang: str, target_lang: str, duration_se
         return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def _translate_deepl(text: str, target_lang: str) -> str:
-    is_free = settings.deepl_api_key.endswith(":fx")
+def _translate_deepl(text: str, target_lang: str, api_key: str | None = None) -> str:
+    key = api_key or settings.deepl_api_key
+    is_free = key.endswith(":fx")
     url = "https://api-free.deepl.com/v2/translate" if is_free else "https://api.deepl.com/v2/translate"
     payload = {
         "text": [text],
         "target_lang": target_lang.upper(),
     }
-    headers = {"Authorization": f"DeepL-Auth-Key {settings.deepl_api_key}"}
+    headers = {"Authorization": f"DeepL-Auth-Key {key}"}
     with httpx.Client(timeout=30.0) as client:
         resp = client.post(url, headers=headers, json=payload)
         resp.raise_for_status()

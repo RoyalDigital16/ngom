@@ -27,6 +27,9 @@ class AnalyzeRequest(BaseModel):
     target_lang: str = "fr"
     translation_provider: str = "local"
     subtitles_already_translated: bool = False
+    llm_base_url: Optional[str] = None
+    llm_model: Optional[str] = None
+    api_key: Optional[str] = None
 
 
 class SynthesizeRequest(BaseModel):
@@ -35,9 +38,11 @@ class SynthesizeRequest(BaseModel):
     speakers: list[dict]
     segments: list[dict]
     tts_engine: Optional[str] = None
+    neutts_model: Optional[str] = None
     kokoro_voice: Optional[str] = None
     max_speedup_ratio: Optional[float] = None
     ducking_db: Optional[float] = None
+    burn_subtitles: bool = False
 
 
 class RegenerateSegmentRequest(BaseModel):
@@ -46,6 +51,7 @@ class RegenerateSegmentRequest(BaseModel):
     speakers: list[dict]
     segment: dict
     tts_engine: Optional[str] = None
+    neutts_model: Optional[str] = None
     kokoro_voice: Optional[str] = None
 
 
@@ -80,6 +86,9 @@ def analyze(req: AnalyzeRequest):
                 source_lang=req.source_lang,
                 target_lang=req.target_lang,
                 provider=req.translation_provider,
+                llm_base_url=req.llm_base_url,
+                llm_model=req.llm_model,
+                api_key=req.api_key,
             )
         return {
             "speakers": speakers,
@@ -116,6 +125,7 @@ def synthesize(req: SynthesizeRequest):
                 job_dir=job_dir,
                 speakers=req.speakers,
                 segments=req.segments,
+                neutts_model=req.neutts_model,
             )
 
         dubbed_video, mixed_wav, srt_path, updated_segments = time_stretch_and_mix(
@@ -125,6 +135,7 @@ def synthesize(req: SynthesizeRequest):
             segments=req.segments,
             max_speedup_ratio=req.max_speedup_ratio,
             ducking_db=req.ducking_db,
+            burn_subtitles=req.burn_subtitles,
         )
         return {
             "dubbed_video_rel": dubbed_video.name,
@@ -154,6 +165,7 @@ def regenerate_segment(req: RegenerateSegmentRequest):
                 job_dir=job_dir,
                 speakers=req.speakers,
                 segments=[req.segment],
+                neutts_model=req.neutts_model,
             )
 
         if not paths:

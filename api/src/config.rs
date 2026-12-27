@@ -6,6 +6,7 @@ pub struct AppConfig {
     pub port: u16,
     pub media_dir: PathBuf,
     pub worker_url: String,
+    pub redis_url: Option<String>,
     pub default_translation_provider: String,
 }
 
@@ -21,6 +22,7 @@ impl AppConfig {
             ),
             worker_url: env::var("WORKER_URL")
                 .unwrap_or_else(|_| "http://localhost:8000".to_string()),
+            redis_url: env::var("REDIS_URL").ok().filter(|s| !s.trim().is_empty()),
             default_translation_provider: env::var("TRANSLATION_PROVIDER")
                 .unwrap_or_else(|_| "local".to_string()),
         }

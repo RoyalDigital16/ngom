@@ -9,25 +9,26 @@ import soundfile as sf
 from app.config import settings
 
 logger = logging.getLogger(__name__)
-_tts_engine = None
+_tts_engines: dict[str, object] = {}
 
 
-def get_neutts_engine():
-    global _tts_engine
-    if _tts_engine is not None:
-        return _tts_engine
+def get_neutts_engine(model_repo: Optional[str] = None):
+    repo = (model_repo or settings.neutts_model).strip()
+    if repo in _tts_engines:
+        return _tts_engines[repo]
 
     try:
         from neutts import NeuTTSAir
 
-        logger.info("Loading NeuTTS model=%s on CPU...", settings.neutts_model)
-        _tts_engine = NeuTTSAir(
-            backbone_repo=settings.neutts_model,
+        logger.info("Loading NeuTTS model=%s on CPU...", repo)
+        engine = NeuTTSAir(
+            backbone_repo=repo,
             backbone_device="cpu",
             codec_repo="neuphonic/neucodec",
             codec_device="cpu",
         )
-        return _tts_engine
+        _tts_engines[repo] = engine
+        return engine
     except ImportError as exc:
         raise RuntimeError(
             "NeuTTS package is not installed. Install with: pip install git+https://github.com/neuphonic/neutts.git"
@@ -63,6 +64,7 @@ def synthesize_segments_with_neutts(
     job_dir: Path,
     speakers: list[dict],
     segments: list[dict],
+    neutts_model: Optional[str] = None,
 ) -> list[Path]:
     """
     Clone each speaker's voice using their reference WAV + reference text via NeuTTS,
@@ -71,7 +73,7 @@ def synthesize_segments_with_neutts(
     tts_dir = job_dir / "tts"
     tts_dir.mkdir(parents=True, exist_ok=True)
 
-    engine = get_neutts_engine()
+    engine = get_neutts_engine(neutts_model)
     speaker_map = {s["id"]: s for s in speakers}
     encoded_refs: dict[str, object] = {}
 

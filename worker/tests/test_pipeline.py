@@ -92,6 +92,27 @@ class TestPipelineHelpers(unittest.TestCase):
             self.assertAlmostEqual(float(mixed[0, 0]), 0.2, places=2)
             self.assertGreater(float(mixed[sr // 2 + 100, 0]), 0.55)
 
+    def test_acoustic_fallback_diarization(self):
+        from app.pipeline.transcribe import acoustic_fallback_diarization
+
+        sr = 16000
+        t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+        low_voice = 0.5 * np.sin(2 * np.pi * 140.0 * t)
+        high_voice = 0.5 * np.sin(2 * np.pi * 680.0 * t)
+        combined = np.concatenate([low_voice, high_voice, low_voice])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "vocals.wav"
+            sf.write(str(wav_path), combined, sr)
+            segs = [
+                {"id": 0, "start": 0.0, "end": 1.0, "speaker_id": "SPEAKER_00"},
+                {"id": 1, "start": 1.0, "end": 2.0, "speaker_id": "SPEAKER_00"},
+                {"id": 2, "start": 2.0, "end": 3.0, "speaker_id": "SPEAKER_00"},
+            ]
+            acoustic_fallback_diarization(wav_path, segs)
+            self.assertEqual(segs[0]["speaker_id"], segs[2]["speaker_id"])
+            self.assertNotEqual(segs[0]["speaker_id"], segs[1]["speaker_id"])
+
 
 if __name__ == "__main__":
     unittest.main()

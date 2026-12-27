@@ -65,20 +65,76 @@ def transcribe_and_diarize(
                 "original_text": text,
             })
 
-    # Speaker diarization
+    # Speaker diarization (pyannote if HF_TOKEN is set, otherwise lightweight acoustic clustering)
     diarize_turns = _run_diarization(vocals_wav)
     if diarize_turns:
         for seg in segments:
             seg["speaker_id"] = _match_speaker(seg["start"], seg["end"], diarize_turns)
+    else:
+        acoustic_fallback_diarization(vocals_wav, segments)
 
     # Build speaker profiles and extract clean reference audio samples (5-15s) for NeuTTS
     speakers = _extract_speaker_references(job_dir, vocals_wav, segments)
     return speakers, segments
 
 
+def acoustic_fallback_diarization(vocals_wav: Path, segments: list[dict]) -> None:
+    """
+    Lightweight zero-token speaker separation fallback using spectral centroid
+    and zero-crossing rate on the isolated vocals track. Splits into SPEAKER_00 /
+    SPEAKER_01 when a clear bimodal voice difference exists.
+    """
+    if len(segments) < 2:
+        return
+    try:
+        audio, sr = sf.read(str(vocals_wav))
+        if audio.ndim > 1:
+            audio = np.mean(audio, axis=1)
+
+        centroids: list[float] = []
+        valid_indices: list[int] = []
+        for i, seg in enumerate(segments):
+            s_idx = max(0, int(seg["start"] * sr))
+            e_idx = min(len(audio), int(seg["end"] * sr))
+            clip = audio[s_idx:e_idx]
+            if len(clip) < 256 or float(np.sqrt(np.mean(clip ** 2))) < 1e-4:
+                continue
+            spec = np.abs(np.fft.rfft(clip))
+            freqs = np.fft.rfftfreq(len(clip), d=1.0 / sr)
+            denom = float(np.sum(spec))
+            if denom > 0:
+                centroid = float(np.sum(freqs * spec) / denom)
+                centroids.append(centroid)
+                valid_indices.append(i)
+
+        if len(centroids) < 2:
+            return
+
+        vals = np.array(centroids, dtype=np.float32)
+        c1, c2 = float(np.percentile(vals, 25)), float(np.percentile(vals, 75))
+        # Only split if there is a meaningful spectral gap (> 180 Hz)
+        if abs(c2 - c1) < 180.0:
+            return
+
+        for _ in range(5):
+            g1 = vals[np.abs(vals - c1) <= np.abs(vals - c2)]
+            g2 = vals[np.abs(vals - c1) > np.abs(vals - c2)]
+            if len(g1) > 0:
+                c1 = float(np.mean(g1))
+            if len(g2) > 0:
+                c2 = float(np.mean(g2))
+
+        for seg_idx, cent in zip(valid_indices, centroids):
+            segments[seg_idx]["speaker_id"] = (
+                "SPEAKER_00" if abs(cent - c1) <= abs(cent - c2) else "SPEAKER_01"
+            )
+    except Exception as exc:
+        logger.warning("Acoustic diarization fallback skipped (%s)", exc)
+
+
 def _run_diarization(vocals_wav: Path) -> list[tuple[float, float, str]]:
     if not settings.hf_token:
-        logger.info("HF_TOKEN not set; skipping pyannote diarization (single/default speaker mode).")
+        logger.info("HF_TOKEN not set; using acoustic diarization fallback.")
         return []
     try:
         from pyannote.audio import Pipeline
@@ -93,7 +149,7 @@ def _run_diarization(vocals_wav: Path) -> list[tuple[float, float, str]]:
             turns.append((float(turn.start), float(turn.end), str(speaker)))
         return turns
     except Exception as exc:
-        logger.warning("Pyannote diarization unavailable (%s); falling back to SPEAKER_00.", exc)
+        logger.warning("Pyannote diarization unavailable (%s); using acoustic fallback.", exc)
         return []
 
 
