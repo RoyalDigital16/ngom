@@ -895,6 +895,60 @@ pub async fn delete_cookies(
     Ok(Json(serde_json::json!({ "deleted": true })))
 }
 
+#[derive(serde::Deserialize)]
+pub struct UploadCookiesRequest {
+    pub cookies_txt: String,
+}
+
+pub async fn upload_cookies(
+    State(state): State<AppState>,
+    Json(payload): Json<UploadCookiesRequest>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let content = payload.cookies_txt.trim();
+    if content.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Le contenu des cookies est vide.".to_string(),
+        ));
+    }
+    if content.len() > 512 * 1024 {
+        return Err((
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Fichier cookies trop volumineux (max 512 Ko).".to_string(),
+        ));
+    }
+    let has_cookie_line = content
+        .lines()
+        .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#') && line.contains('\t'));
+    if !has_cookie_line {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Format Netscape invalide (aucune ligne de cookie détectée).".to_string(),
+        ));
+    }
+
+    let path = cookie_store_path(&state.config.media_dir);
+    fs::create_dir_all(&state.config.media_dir)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut file = fs::File::create(&path)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    file.write_all(content.as_bytes())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    file.write_all(b"\n")
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(serde_json::json!({
+        "saved": true,
+        "has_cookies": true,
+        "expires_in_secs": COOKIE_TTL_SECS,
+        "updated_at": Utc::now().to_rfc3339(),
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_outbound_url;

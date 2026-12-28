@@ -68,7 +68,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/setup/warmup", post(routes::warmup))
         .route(
             "/api/cookies",
-            get(routes::get_cookies_status).delete(routes::delete_cookies),
+            get(routes::get_cookies_status)
+                .post(routes::upload_cookies)
+                .delete(routes::delete_cookies),
         )
         .route(
             "/api/settings",
