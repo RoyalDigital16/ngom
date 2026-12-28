@@ -28,7 +28,10 @@ def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Pat
     ]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if proc.returncode != 0:
-        raise RuntimeError(f"Demucs failed: {proc.stderr[-1000:]}")
+        detail = (proc.stderr or proc.stdout or "").strip()
+        if not detail:
+            detail = "no output (likely killed, e.g. out of memory)"
+        raise RuntimeError(f"Demucs failed (exit {proc.returncode}): {detail[-1000:]}")
 
     stem_dir = sep_out / settings.demucs_model / audio_wav.stem
     vocals = stem_dir / "vocals.wav"

@@ -12,7 +12,7 @@ import webvtt
 def _run(cmd: list[str]) -> None:
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if proc.returncode != 0:
-        raise RuntimeError(f"Command failed ({' '.join(cmd)}): {proc.stderr[-1000:]}")
+        raise RuntimeError(f"Command failed ({' '.join(cmd)}): {proc.stderr[-2000:]}")
 
 
 def ingest_media(
@@ -66,10 +66,13 @@ def ingest_media(
         try:
             _run(cmd)
         finally:
+            # Only remove per-job cookie files; persisted (shared) cookies live 7 days.
             if cookies_path:
                 try:
-                    Path(cookies_path).unlink(missing_ok=True)
-                except OSError:
+                    p = Path(cookies_path)
+                    if p.is_relative_to(job_dir):
+                        p.unlink(missing_ok=True)
+                except (OSError, ValueError):
                     pass
     else:
         raise ValueError("Either source_url or video_path must be provided.")

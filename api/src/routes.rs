@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, State};
@@ -25,6 +25,38 @@ use crate::worker_client::{run_analyze_pipeline, run_synthesize_pipeline, AppSta
 
 pub async fn health() -> impl IntoResponse {
     Json(serde_json::json!({ "status": "ok", "service": "ngom-api" }))
+}
+
+const COOKIE_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+
+fn cookie_store_path(media_dir: &std::path::Path) -> PathBuf {
+    media_dir.join(".youtube_cookies.txt")
+}
+
+async fn persist_cookie(media_dir: &std::path::Path, data: &[u8]) -> Result<PathBuf, (StatusCode, String)> {
+    let dest = cookie_store_path(media_dir);
+    let mut file = fs::File::create(&dest)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    file.write_all(data)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(dest)
+}
+
+async fn load_persisted_cookie(media_dir: &std::path::Path) -> Option<PathBuf> {
+    let dest = cookie_store_path(media_dir);
+    let meta = fs::metadata(&dest).await.ok()?;
+    let modified = meta.modified().ok()?;
+    let age = SystemTime::now().duration_since(modified).ok()?;
+    if age.as_secs() > COOKIE_TTL_SECS {
+        let _ = fs::remove_file(&dest).await;
+        return None;
+    }
+    if meta.len() == 0 {
+        return None;
+    }
+    Some(dest)
 }
 
 pub async fn create_job(
@@ -220,23 +252,12 @@ pub async fn create_job(
                 }
             }
             "cookies" => {
-                let file_name = field
-                    .file_name()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "cookies.txt".to_string());
-                let safe_name = file_name.replace(['/', '\\'], "_");
-                let dest = job_dir.join(format!("cookies_{}", safe_name));
                 let data = field
                     .bytes()
                     .await
                     .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                 if !data.is_empty() {
-                    let mut file = fs::File::create(&dest)
-                        .await
-                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-                    file.write_all(&data)
-                        .await
-                        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                    let dest = persist_cookie(&state.config.media_dir, &data).await?;
                     cookies_path = Some(dest.to_string_lossy().to_string());
                 }
             }
@@ -258,6 +279,13 @@ pub async fn create_job(
     if let Some(ref u) = llm_base_url {
         validate_outbound_url(u, state.config.allow_private_urls)
             .map_err(|e| (StatusCode::BAD_REQUEST, format!("llm_base_url invalide: {}", e)))?;
+    }
+
+    // Reuse a persisted YouTube cookie (valid for 7 days) unless a new one was uploaded.
+    if cookies_path.is_none() {
+        if let Some(p) = load_persisted_cookie(&state.config.media_dir).await {
+            cookies_path = Some(p.to_string_lossy().to_string());
+        }
     }
 
     let source_type = if video_path.is_some() {
