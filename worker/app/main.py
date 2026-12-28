@@ -40,7 +40,7 @@ if settings.sentry_dsn:
     except ImportError:
         logger.warning("SENTRY_DSN is set but sentry-sdk is not installed.")
 
-app = FastAPI(title="Ngom CPU AI Worker", version="0.1.0")
+app = FastAPI(title="Ngom CPU AI Worker", version="0.2.0")
 
 
 class AnalyzeRequest(BaseModel):

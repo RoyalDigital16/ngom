@@ -8,12 +8,17 @@ on:
       - 'worker/**'
       - 'frontend/**'
       - '.github/workflows/docker-publish.yml'
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       build_full:
         description: 'Build and push ngom-worker:full (with preloaded AI models, no Ollama)'
         type: boolean
         default: false
+
+permissions:
+  contents: write
 
 env:
   NAMESPACE: ${{ vars.DOCKER_HUB_NAMESPACE || 'devmaster2023' }}
@@ -60,15 +65,23 @@ jobs:
             -c "import app.main, neutts, kokoro_onnx, faster_whisper, demucs; print('WORKER_OK')"
           timeout 5 docker run --rm "${NAMESPACE}/ngom-api:${SHA_TAG}" || [ $? -eq 124 ]
 
-      - name: Promote and push :latest and :sha tags
+      - name: Promote and push :latest, :sha, and optional :version tags
         id: promote
         run: |
           SHA_TAG="sha-${GITHUB_SHA::7}"
+          VERSION_TAG=""
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_TAG="${GITHUB_REF_NAME#v}"
+          fi
           for svc in frontend api worker; do
             img="${NAMESPACE}/ngom-${svc}"
             docker tag "${img}:${SHA_TAG}" "${img}:latest"
             docker push "${img}:${SHA_TAG}"
             docker push "${img}:latest"
+            if [ -n "${VERSION_TAG}" ]; then
+              docker tag "${img}:${SHA_TAG}" "${img}:${VERSION_TAG}"
+              docker push "${img}:${VERSION_TAG}"
+            fi
           done
 
       - name: Rollback :latest from :rollback on failure
@@ -84,7 +97,7 @@ jobs:
           done
 
       - name: Build and push ngom-worker:full (preloaded models, no Ollama)
-        if: inputs.build_full == true
+        if: inputs.build_full == true || startsWith(github.ref, 'refs/tags/v')
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
@@ -92,3 +105,17 @@ jobs:
           docker run --rm --entrypoint python3 "${NAMESPACE}/ngom-worker:full" \
             -c "import app.main; print('WORKER_FULL_OK')"
           docker push "${NAMESPACE}/ngom-worker:full"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_TAG="${GITHUB_REF_NAME#v}"
+            docker tag "${NAMESPACE}/ngom-worker:full" "${NAMESPACE}/ngom-worker:${VERSION_TAG}-full"
+            docker push "${NAMESPACE}/ngom-worker:${VERSION_TAG}-full"
+          fi
+
+      - name: Create GitHub Release for v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --title "Ngom ${GITHUB_REF_NAME}" --generate-notes
+          fi
