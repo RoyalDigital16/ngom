@@ -59,8 +59,15 @@ RUN --mount=type=secret,id=ca_bundle \
     --mount=type=secret,id=hf_token \
     if [ "$PRELOAD_MODELS" = "true" ]; then \
       if [ -f /run/secrets/ca_bundle ]; then export SSL_CERT_FILE=/run/secrets/ca_bundle; fi; \
-      if [ -s /run/secrets/hf_token ]; then export HF_TOKEN="$(cat /run/secrets/hf_token)"; else echo "WARN: /run/secrets/hf_token missing or empty"; fi; \
+      if [ -s /run/secrets/hf_token ]; then \
+        export HF_TOKEN="$(cat /run/secrets/hf_token)"; \
+        export HUGGING_FACE_HUB_TOKEN="$HF_TOKEN"; \
+        mkdir -p /root/.cache/huggingface && printf '%s' "$HF_TOKEN" > /root/.cache/huggingface/token; \
+      else \
+        echo "WARN: /run/secrets/hf_token missing or empty"; \
+      fi; \
       PYTHONPATH=/app python3 /app/scripts/preload_models.py; \
+      rm -f /root/.cache/huggingface/token /root/.cache/huggingface/stored_tokens; \
     fi
 
 EXPOSE 8000
