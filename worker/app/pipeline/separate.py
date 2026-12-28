@@ -23,6 +23,8 @@ def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Pat
         "--two-stems=vocals",
         "-n", settings.demucs_model,
         "--device", "cpu",
+        "-j", "1",
+        "--segment", "7",
         "-o", str(sep_out),
         str(audio_wav),
     ]

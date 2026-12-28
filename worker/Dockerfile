@@ -40,6 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rubberband-cli \
     libsndfile1 \
     libgomp1 \
+    nodejs \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
