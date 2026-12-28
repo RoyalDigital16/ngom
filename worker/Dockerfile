@@ -59,7 +59,7 @@ RUN --mount=type=secret,id=ca_bundle \
     --mount=type=secret,id=hf_token \
     if [ "$PRELOAD_MODELS" = "true" ]; then \
       if [ -f /run/secrets/ca_bundle ]; then export SSL_CERT_FILE=/run/secrets/ca_bundle; fi; \
-      if [ -f /run/secrets/hf_token ]; then export HF_TOKEN="$(cat /run/secrets/hf_token)"; fi; \
+      if [ -s /run/secrets/hf_token ]; then export HF_TOKEN="$(cat /run/secrets/hf_token)"; else echo "WARN: /run/secrets/hf_token missing or empty"; fi; \
       PYTHONPATH=/app python3 /app/scripts/preload_models.py; \
     fi
 

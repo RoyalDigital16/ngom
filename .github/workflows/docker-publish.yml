@@ -153,7 +153,7 @@ jobs:
           build-args: |
             PRELOAD_MODELS=true
           secrets: |
-            "hf_token=/tmp/hf_token.txt"
+            hf_token=/tmp/hf_token.txt
           cache-from: type=gha,scope=worker
           cache-to: type=gha,mode=max,scope=worker-full
 
