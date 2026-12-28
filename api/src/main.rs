@@ -62,8 +62,14 @@ async fn main() -> anyhow::Result<()> {
             post(routes::regenerate_segment),
         )
         .route("/api/jobs/:id/render", post(routes::trigger_render))
+        .route("/api/jobs/:id/cancel", post(routes::cancel_job))
+        .route("/api/jobs/:id/retry", post(routes::retry_job))
         .route("/api/jobs/:id/media/*path", get(routes::serve_media))
         .route("/api/setup/warmup", post(routes::warmup))
+        .route(
+            "/api/cookies",
+            get(routes::get_cookies_status).delete(routes::delete_cookies),
+        )
         .route(
             "/api/settings",
             get(routes::get_settings).put(routes::save_settings),

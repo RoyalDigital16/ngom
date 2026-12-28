@@ -127,9 +127,19 @@ def warmup(req: Optional[WarmupRequest] = None):
     return {"status": status, "details": result}
 
 
+def _safe_job_dir(job_id: str) -> Path:
+    if not job_id or "/" in job_id or "\\" in job_id or ".." in job_id:
+        raise HTTPException(status_code=400, detail="Invalid job_id")
+    base = Path(settings.media_dir).resolve()
+    job_dir = (base / job_id).resolve()
+    if not job_dir.is_relative_to(base) or job_dir == base:
+        raise HTTPException(status_code=400, detail="Invalid job_id path")
+    return job_dir
+
+
 @app.post("/analyze")
 def analyze(req: AnalyzeRequest):
-    job_dir = Path(settings.media_dir) / req.job_id
+    job_dir = _safe_job_dir(req.job_id)
     try:
         video_path, audio_wav, existing_subs = ingest_media(
             job_dir=job_dir,
@@ -172,7 +182,7 @@ def analyze(req: AnalyzeRequest):
 
 @app.post("/synthesize")
 def synthesize(req: SynthesizeRequest):
-    job_dir = Path(settings.media_dir) / req.job_id
+    job_dir = _safe_job_dir(req.job_id)
     try:
         original_video = job_dir / "original.mp4"
         accompaniment_wav = (
@@ -223,7 +233,7 @@ def synthesize(req: SynthesizeRequest):
 
 @app.post("/regenerate_segment")
 def regenerate_segment(req: RegenerateSegmentRequest):
-    job_dir = Path(settings.media_dir) / req.job_id
+    job_dir = _safe_job_dir(req.job_id)
     try:
         engine = (req.tts_engine or settings.tts_engine).lower().strip()
         if engine == "kokoro":

@@ -8,6 +8,8 @@ const jobId = computed(() => String(route.params.id))
 const job = ref<DubbingJob | null>(null)
 const isSaving = ref(false)
 const isRendering = ref(false)
+const isCancelling = ref(false)
+const isRetrying = ref(false)
 const regeneratingSegId = ref<number | null>(null)
 const segmentAudioUrls = ref<Record<number, string>>({})
 const errorMsg = ref<string | null>(null)
@@ -15,13 +17,49 @@ const errorMsg = ref<string | null>(null)
 const dubbedVideoEl = ref<HTMLVideoElement | null>(null)
 const originalVideoEl = ref<HTMLVideoElement | null>(null)
 let eventSource: EventSource | null = null
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+const isJobActive = computed(() =>
+  Boolean(
+    job.value &&
+      !['completed', 'failed', 'ready_for_review'].includes(job.value.status),
+  ),
+)
+
+function extractError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const e = err as { data?: unknown; statusMessage?: unknown; message?: unknown }
+    if (typeof e.data === 'string' && e.data.trim()) return e.data
+    if (typeof e.statusMessage === 'string' && e.statusMessage.trim()) return e.statusMessage
+    if (typeof e.message === 'string' && e.message.trim()) return e.message
+  }
+  return fallback
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function startPollingFallback() {
+  if (pollTimer || typeof window === 'undefined') return
+  pollTimer = setInterval(async () => {
+    await fetchJob()
+    if (!isJobActive.value) {
+      stopPolling()
+    }
+  }, 3000)
+}
 
 async function fetchJob() {
   try {
     const data = await $fetch<DubbingJob>(`${config.public.apiBase}/api/jobs/${jobId.value}`)
     job.value = data
   } catch (err: unknown) {
-    errorMsg.value = err instanceof Error ? err.message : 'Impossible de charger la tâche.'
+    errorMsg.value = extractError(err, 'Impossible de charger la tâche.')
   }
 }
 
@@ -34,15 +72,24 @@ function connectSse() {
     try {
       const updated = JSON.parse(event.data) as DubbingJob
       job.value = updated
+      if (['completed', 'failed', 'ready_for_review'].includes(updated.status)) {
+        stopPolling()
+      }
     } catch {
       // ignore malformed payloads
     }
   })
 
   eventSource.onerror = () => {
-    // Fallback to periodic fetch if SSE disconnects temporarily
     eventSource?.close()
     eventSource = null
+    startPollingFallback()
+    if (!sseReconnectTimer && isJobActive.value) {
+      sseReconnectTimer = setTimeout(() => {
+        sseReconnectTimer = null
+        connectSse()
+      }, 4000)
+    }
   }
 }
 
@@ -63,7 +110,7 @@ async function saveEdits() {
     )
     job.value = updated
   } catch (err: unknown) {
-    errorMsg.value = err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.'
+    errorMsg.value = extractError(err, 'Erreur lors de la sauvegarde.')
   } finally {
     isSaving.value = false
   }
@@ -80,10 +127,48 @@ async function startRender() {
     })
     if (!eventSource) connectSse()
   } catch (err: unknown) {
-    errorMsg.value = err instanceof Error ? err.message : 'Erreur au lancement du rendu.'
+    errorMsg.value = extractError(err, 'Erreur au lancement du rendu.')
   } finally {
     isRendering.value = false
   }
+}
+
+async function cancelJob() {
+  if (!job.value) return
+  isCancelling.value = true
+  errorMsg.value = null
+  try {
+    await $fetch(`${config.public.apiBase}/api/jobs/${jobId.value}/cancel`, {
+      method: 'POST',
+    })
+    await fetchJob()
+  } catch (err: unknown) {
+    errorMsg.value = extractError(err, "Erreur lors de l'annulation.")
+  } finally {
+    isCancelling.value = false
+  }
+}
+
+async function retryJob() {
+  if (!job.value) return
+  isRetrying.value = true
+  errorMsg.value = null
+  try {
+    await $fetch(`${config.public.apiBase}/api/jobs/${jobId.value}/retry`, {
+      method: 'POST',
+    })
+    await fetchJob()
+    if (!eventSource) connectSse()
+  } catch (err: unknown) {
+    errorMsg.value = extractError(err, 'Erreur lors de la relance.')
+  } finally {
+    isRetrying.value = false
+  }
+}
+
+function removeSegment(segId: number) {
+  if (!job.value) return
+  job.value.segments = job.value.segments.filter((s) => s.id !== segId)
 }
 
 async function regenerateSegment(segId: number) {
@@ -98,7 +183,7 @@ async function regenerateSegment(segId: number) {
     )
     segmentAudioUrls.value[segId] = `${mediaUrl(res.audio_url)}?t=${Date.now()}`
   } catch (err: unknown) {
-    errorMsg.value = err instanceof Error ? err.message : 'Erreur lors de la régénération audio.'
+    errorMsg.value = extractError(err, 'Erreur lors de la régénération audio.')
   } finally {
     regeneratingSegId.value = null
   }
@@ -135,6 +220,11 @@ onMounted(async () => {
 onUnmounted(() => {
   eventSource?.close()
   eventSource = null
+  stopPolling()
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer)
+    sseReconnectTimer = null
+  }
 })
 </script>
 
@@ -148,9 +238,35 @@ onUnmounted(() => {
         <h1 class="mt-1 text-2xl font-bold text-white">Studio de doublage</h1>
       </div>
 
-      <UBadge v-if="job" color="primary" variant="subtle" size="lg">
-        {{ job.status }} ({{ job.progress }}%)
-      </UBadge>
+      <div v-if="job" class="flex flex-wrap items-center gap-2">
+        <UBadge color="primary" variant="subtle" size="lg">
+          {{ job.status }} ({{ job.progress }}%)
+        </UBadge>
+        <UButton
+          v-if="isJobActive"
+          type="button"
+          color="error"
+          variant="soft"
+          size="sm"
+          icon="i-lucide-square"
+          :loading="isCancelling"
+          @click="cancelJob"
+        >
+          Annuler
+        </UButton>
+        <UButton
+          v-if="job.status === 'failed'"
+          type="button"
+          color="warning"
+          variant="soft"
+          size="sm"
+          icon="i-lucide-rotate-ccw"
+          :loading="isRetrying"
+          @click="retryJob"
+        >
+          Relancer
+        </UButton>
+      </div>
     </div>
 
     <UAlert
@@ -288,9 +404,10 @@ onUnmounted(() => {
               color="primary"
               icon="i-lucide-play"
               :loading="isRendering"
+              :disabled="isJobActive"
               @click="startRender"
             >
-              Générer le doublage (NeuTTS)
+              Générer le doublage ({{ job.tts_engine === 'kokoro' ? 'Kokoro' : 'NeuTTS' }})
             </UButton>
           </div>
         </div>
@@ -303,14 +420,33 @@ onUnmounted(() => {
           class="rounded-lg border border-gray-800 bg-gray-950/60 p-3 space-y-2"
         >
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
-            <button
-              type="button"
-              class="font-mono text-primary-400 hover:underline cursor-pointer"
-              title="Aller à ce timecode dans la vidéo"
-              @click="seekTo(seg.start)"
-            >
-              ▶ {{ formatTime(seg.start) }} → {{ formatTime(seg.end) }}
-            </button>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                class="font-mono text-primary-400 hover:underline cursor-pointer"
+                title="Aller à ce timecode dans la vidéo"
+                @click="seekTo(seg.start)"
+              >
+                ▶ {{ formatTime(seg.start) }} → {{ formatTime(seg.end) }}
+              </button>
+              <input
+                v-model.number="seg.start"
+                type="number"
+                step="0.1"
+                min="0"
+                aria-label="Début (s)"
+                class="w-16 rounded border border-gray-800 bg-gray-900 px-1.5 py-0.5 font-mono text-xs text-gray-200"
+              >
+              <span>→</span>
+              <input
+                v-model.number="seg.end"
+                type="number"
+                step="0.1"
+                min="0"
+                aria-label="Fin (s)"
+                class="w-16 rounded border border-gray-800 bg-gray-900 px-1.5 py-0.5 font-mono text-xs text-gray-200"
+              >
+            </div>
             <div class="flex flex-wrap items-center gap-2">
               <UBadge v-if="seg.speed_ratio && seg.speed_ratio > 1" color="warning" variant="soft" size="xs">
                 Vitesse {{ seg.speed_ratio }}x
@@ -332,6 +468,15 @@ onUnmounted(() => {
               >
                 Régénérer
               </UButton>
+              <UButton
+                type="button"
+                variant="ghost"
+                color="error"
+                size="xs"
+                icon="i-lucide-trash-2"
+                aria-label="Supprimer ce segment"
+                @click="removeSegment(seg.id)"
+              />
             </div>
           </div>
 

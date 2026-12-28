@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
-use axum::extract::{Multipart, Path, State};
-use axum::http::{header, StatusCode};
+use axum::extract::{Multipart, Path, Request, State};
+use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -15,6 +15,7 @@ use futures_util::StreamExt;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio_stream::wrappers::BroadcastStream;
+use tower_http::services::ServeFile;
 use uuid::Uuid;
 
 use crate::models::{
@@ -382,6 +383,7 @@ pub async fn delete_job(
     if removed.is_none() {
         return Err((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()));
     }
+    state.mark_cancelled(&job_id).await;
     state.remove_job_from_storage(&job_id).await;
     let job_dir = state.config.media_dir.join(&job_id);
     let _ = fs::remove_dir_all(job_dir).await;
@@ -425,12 +427,30 @@ pub async fn trigger_render(
             .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?
     };
 
+    if matches!(
+        job.status,
+        JobStatus::Queued
+            | JobStatus::Ingesting
+            | JobStatus::SeparatingAudio
+            | JobStatus::Transcribing
+            | JobStatus::Translating
+            | JobStatus::Synthesizing
+            | JobStatus::Mixing
+    ) {
+        return Err((
+            StatusCode::CONFLICT,
+            "Un traitement est déjà en cours pour cette tâche.".to_string(),
+        ));
+    }
+
     if job.segments.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             "Aucun segment à synthétiser pour cette tâche.".to_string(),
         ));
     }
+
+    state.clear_cancelled(&job.id).await;
 
     let synth_req = WorkerSynthesizeRequest {
         job_id: job.id.clone(),
@@ -556,29 +576,43 @@ pub async fn job_events(
 pub async fn serve_media(
     State(state): State<AppState>,
     Path((job_id, rel_path)): Path<(String, String)>,
+    req: Request,
 ) -> Result<Response, (StatusCode, String)> {
-    if rel_path.contains("..") || job_id.contains("..") {
+    let rel_trimmed = rel_path.trim_start_matches('/');
+    if job_id.is_empty()
+        || job_id.contains('/')
+        || job_id.contains('\\')
+        || job_id.contains("..")
+        || rel_trimmed.is_empty()
+    {
         return Err((StatusCode::BAD_REQUEST, "Chemin invalide".to_string()));
     }
 
-    let file_path: PathBuf = state.config.media_dir.join(&job_id).join(&rel_path);
-    let bytes = fs::read(&file_path)
+    let rel = std::path::Path::new(rel_trimmed);
+    if !rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err((StatusCode::BAD_REQUEST, "Chemin invalide".to_string()));
+    }
+
+    let job_dir = state.config.media_dir.join(&job_id);
+    let canonical_job_dir = tokio::fs::canonicalize(&job_dir)
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?;
+    let file_path = job_dir.join(rel);
+    let canonical_file = tokio::fs::canonicalize(&file_path)
         .await
         .map_err(|_| (StatusCode::NOT_FOUND, "Fichier média introuvable".to_string()))?;
 
-    let content_type = match file_path.extension().and_then(|e| e.to_str()) {
-        Some("mp4") => "video/mp4",
-        Some("wav") => "audio/wav",
-        Some("mp3") => "audio/mpeg",
-        Some("srt") => "text/plain; charset=utf-8",
-        Some("vtt") => "text/vtt; charset=utf-8",
-        _ => "application/octet-stream",
-    };
+    if !canonical_file.starts_with(&canonical_job_dir) {
+        return Err((StatusCode::FORBIDDEN, "Accès refusé".to_string()));
+    }
 
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .body(Body::from(bytes))
+    ServeFile::new(&canonical_file)
+        .try_call(req)
+        .await
+        .map(|res| res.map(Body::new))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
@@ -628,8 +662,13 @@ pub async fn save_settings(
             .save_settings(payload.clone())
             .await
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        Ok(Json(payload))
+    } else {
+        Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Persistance SQLite indisponible".to_string(),
+        ))
     }
-    Ok(Json(payload))
 }
 
 fn validate_outbound_url(raw: &str, allow_private: bool) -> Result<(), String> {
@@ -666,19 +705,24 @@ fn validate_outbound_url(raw: &str, allow_private: bool) -> Result<(), String> {
         return Err("hôte privé/local interdit (ALLOW_PRIVATE_URLS=false)".to_string());
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let is_forbidden_v4 = |v4: std::net::Ipv4Addr| {
+            let octets = v4.octets();
+            let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || is_cgnat
+        };
         let forbidden = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-            }
+            std::net::IpAddr::V4(v4) => is_forbidden_v4(v4),
             std::net::IpAddr::V6(v6) => {
                 v6.is_loopback()
                     || v6.is_unspecified()
                     || (v6.segments()[0] & 0xfe00) == 0xfc00
                     || (v6.segments()[0] & 0xffc0) == 0xfe80
+                    || v6.to_ipv4_mapped().is_some_and(is_forbidden_v4)
             }
         };
         if forbidden {
@@ -686,4 +730,189 @@ fn validate_outbound_url(raw: &str, allow_private: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub async fn cancel_job(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    {
+        let jobs = state.jobs.read().await;
+        if !jobs.contains_key(&job_id) {
+            return Err((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()));
+        }
+    }
+    state.mark_cancelled(&job_id).await;
+    state
+        .update_job(&job_id, |job| {
+            job.status = JobStatus::Failed;
+            job.current_step = "Annulée".to_string();
+            job.error = Some("Tâche annulée par l'utilisateur.".to_string());
+        })
+        .await;
+
+    Ok((StatusCode::OK, Json(serde_json::json!({ "cancelled": job_id }))))
+}
+
+pub async fn retry_job(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let job = {
+        let jobs = state.jobs.read().await;
+        jobs.get(&job_id)
+            .cloned()
+            .ok_or((StatusCode::NOT_FOUND, "Tâche introuvable".to_string()))?
+    };
+
+    if matches!(
+        job.status,
+        JobStatus::Queued
+            | JobStatus::Ingesting
+            | JobStatus::SeparatingAudio
+            | JobStatus::Transcribing
+            | JobStatus::Translating
+            | JobStatus::Synthesizing
+            | JobStatus::Mixing
+    ) {
+        return Err((
+            StatusCode::CONFLICT,
+            "La tâche est déjà en cours d'exécution.".to_string(),
+        ));
+    }
+
+    state.clear_cancelled(&job_id).await;
+    state
+        .update_job(&job_id, |j| {
+            j.status = JobStatus::Queued;
+            j.progress = 0;
+            j.error = None;
+            j.current_step = "Relance de la tâche...".to_string();
+        })
+        .await;
+
+    if !job.segments.is_empty() {
+        let synth_req = WorkerSynthesizeRequest {
+            job_id: job.id.clone(),
+            target_lang: job.target_lang.clone(),
+            speakers: job.speakers.clone(),
+            segments: job.segments.clone(),
+            tts_engine: job.tts_engine.clone(),
+            neutts_model: job.neutts_model.clone(),
+            kokoro_voice: job.kokoro_voice.clone(),
+            max_speedup_ratio: job.max_speedup_ratio,
+            ducking_db: job.ducking_db,
+            burn_subtitles: job.burn_subtitles,
+            pronunciation_lexicon: job.pronunciation_lexicon.clone(),
+        };
+        let state_clone = state.clone();
+        let job_id_clone = job.id.clone();
+        tokio::spawn(async move {
+            run_synthesize_pipeline(state_clone, job_id_clone, synth_req).await;
+        });
+    } else {
+        let job_dir = state.config.media_dir.join(&job.id);
+        let mut video_path: Option<String> = None;
+        if let Ok(mut entries) = fs::read_dir(&job_dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with("input_") || name.starts_with("original.") {
+                    video_path = Some(entry.path().to_string_lossy().to_string());
+                    break;
+                }
+            }
+        }
+        if job.source_url.is_none() && video_path.is_none() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Impossible de relancer : aucune source vidéo ou URL disponible.".to_string(),
+            ));
+        }
+        let cookies_path = load_persisted_cookie(&state.config.media_dir)
+            .await
+            .map(|p| p.to_string_lossy().to_string());
+        let analyze_req = WorkerAnalyzeRequest {
+            job_id: job.id.clone(),
+            source_url: job.source_url.clone(),
+            video_path,
+            subtitle_path: None,
+            cookies_path,
+            user_agent: None,
+            source_lang: job.source_lang.clone(),
+            target_lang: job.target_lang.clone(),
+            translation_provider: job.translation_provider.clone(),
+            subtitles_already_translated: job.subtitles_already_translated,
+            llm_base_url: None,
+            llm_model: None,
+            api_key: None,
+            hf_token: None,
+        };
+        let state_clone = state.clone();
+        let job_id_clone = job.id.clone();
+        let auto_render = job.auto_render;
+        tokio::spawn(async move {
+            run_analyze_pipeline(state_clone, job_id_clone, analyze_req, auto_render).await;
+        });
+    }
+
+    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({ "status": "retrying", "job_id": job_id }))))
+}
+
+pub async fn get_cookies_status(State(state): State<AppState>) -> impl IntoResponse {
+    let path = cookie_store_path(&state.config.media_dir);
+    if let Ok(meta) = fs::metadata(&path).await {
+        if let Ok(modified) = meta.modified() {
+            if let Ok(elapsed) = modified.elapsed() {
+                if elapsed.as_secs() <= COOKIE_TTL_SECS {
+                    let remaining = COOKIE_TTL_SECS.saturating_sub(elapsed.as_secs());
+                    let dt: chrono::DateTime<Utc> = modified.into();
+                    return Json(serde_json::json!({
+                        "has_cookies": true,
+                        "expires_in_secs": remaining,
+                        "updated_at": dt.to_rfc3339(),
+                    }));
+                }
+            }
+        }
+        let _ = fs::remove_file(&path).await;
+    }
+    Json(serde_json::json!({
+        "has_cookies": false,
+        "expires_in_secs": serde_json::Value::Null,
+        "updated_at": serde_json::Value::Null,
+    }))
+}
+
+pub async fn delete_cookies(
+    State(state): State<AppState>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let path = cookie_store_path(&state.config.media_dir);
+    if fs::try_exists(&path).await.unwrap_or(false) {
+        fs::remove_file(&path)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_outbound_url;
+
+    #[test]
+    fn validate_outbound_url_blocks_private_and_cgnat_when_disallowed() {
+        assert!(validate_outbound_url("http://127.0.0.1:8080/test", false).is_err());
+        assert!(validate_outbound_url("http://localhost:11434/v1", false).is_err());
+        assert!(validate_outbound_url("http://10.0.0.1/api", false).is_err());
+        assert!(validate_outbound_url("http://100.64.0.1/api", false).is_err());
+        assert!(validate_outbound_url("http://[::ffff:127.0.0.1]/api", false).is_err());
+        assert!(validate_outbound_url("ftp://example.com/file", false).is_err());
+        assert!(validate_outbound_url("https://www.youtube.com/watch?v=123", false).is_ok());
+    }
+
+    #[test]
+    fn validate_outbound_url_allows_private_when_configured() {
+        assert!(validate_outbound_url("http://ollama:11434/v1", true).is_ok());
+        assert!(validate_outbound_url("http://127.0.0.1:11434/v1", true).is_ok());
+    }
 }

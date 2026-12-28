@@ -53,6 +53,7 @@ services:
       - WORKER_URL=http://worker:8000
       - WORKER_URLS=${WORKER_URLS:-http://worker:8000}
       - MAX_CONCURRENT_JOBS=${MAX_CONCURRENT_JOBS:-1}
+      - ALLOW_PRIVATE_URLS=${ALLOW_PRIVATE_URLS:-true}
       - REDIS_URL=redis://redis:6379
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
@@ -60,6 +61,11 @@ services:
       - media_data:/data/media
     ports:
       - "${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
       redis:
         condition: service_healthy
@@ -80,8 +86,14 @@ services:
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-production}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
 volumes:
   media_data:

@@ -77,6 +77,24 @@ def ingest_media(
     else:
         raise ValueError("Either source_url or video_path must be provided.")
 
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        probe = subprocess.run(
+            [
+                ffprobe,
+                "-v", "error",
+                "-select_streams", "a",
+                "-show_entries", "stream=index",
+                "-of", "csv=p=0",
+                str(target_video),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode == 0 and not probe.stdout.strip():
+            raise ValueError("Input video has no audio stream to dub.")
+
     extracted_audio = job_dir / "audio.wav"
     _run([
         "ffmpeg", "-y",

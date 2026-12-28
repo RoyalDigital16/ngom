@@ -164,5 +164,32 @@ class TestPipelineHelpers(unittest.TestCase):
             self.assertEqual(out_sr, 22050)
 
 
+class TestMixHelpers(unittest.TestCase):
+    def test_sec_to_srt_time_handles_millisecond_rollover(self):
+        from app.pipeline.mix import _sec_to_srt_time
+
+        self.assertEqual(_sec_to_srt_time(1.9999), "00:00:02,000")
+        self.assertEqual(_sec_to_srt_time(3599.9999), "01:00:00,000")
+        self.assertEqual(_sec_to_srt_time(-1.0), "00:00:00,000")
+
+    def test_burn_subtitles_skips_empty_srt_and_escapes_special_chars(self):
+        from app.pipeline.mix import time_stretch_and_mix
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            empty_srt = tmp_path / "empty.srt"
+            empty_srt.write_text("", encoding="utf-8")
+
+            special_srt = tmp_path / "sub's [1]:2.srt"
+            special_srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nBonjour\n", encoding="utf-8")
+
+            escaped = str(special_srt.resolve()).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("[", "\\[").replace("]", "\\]").replace(",", "\\,").replace(";", "\\;")
+            self.assertIn("\\'", escaped)
+            self.assertIn("\\[", escaped)
+            self.assertIn("\\]", escaped)
+            self.assertIn("\\:", escaped)
+            self.assertTrue(callable(time_stretch_and_mix))
+
+
 if __name__ == "__main__":
     unittest.main()

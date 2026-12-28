@@ -226,8 +226,17 @@ def time_stretch_and_mix(
         "-i", str(original_video),
         "-i", str(mixed_wav),
     ]
-    if burn_subtitles:
-        escaped_srt = str(srt_path).replace("\\", "\\\\").replace(":", "\\:")
+    if burn_subtitles and srt_path.exists() and srt_path.stat().st_size > 0:
+        escaped_srt = (
+            str(srt_path)
+            .replace("\\", "\\\\")
+            .replace(":", "\\:")
+            .replace("'", "\\'")
+            .replace("[", "\\[")
+            .replace("]", "\\]")
+            .replace(",", "\\,")
+            .replace(";", "\\;")
+        )
         ffmpeg_cmd.extend([
             "-vf", f"subtitles={escaped_srt}",
             "-c:v", "libx264",
@@ -296,8 +305,8 @@ def _write_srt(srt_path: Path, segments: list[dict]) -> None:
 
 
 def _sec_to_srt_time(sec: float) -> str:
-    ms = int(round((sec % 1) * 1000))
-    total_s = int(sec)
+    total_ms = max(0, int(round(sec * 1000)))
+    total_s, ms = divmod(total_ms, 1000)
     s = total_s % 60
     m = (total_s // 60) % 60
     h = total_s // 3600

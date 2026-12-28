@@ -83,7 +83,11 @@ def synthesize_segments_with_neutts(
         ref_rel: Optional[str] = spk.get("reference_audio_url")
         if not ref_rel:
             continue
-        ref_path = job_dir / ref_rel
+        resolved_job = job_dir.resolve()
+        ref_path = (resolved_job / ref_rel.lstrip("/")).resolve()
+        if not ref_path.is_relative_to(resolved_job):
+            logger.warning("Skipping out-of-bounds reference_audio_url for %s", spk_id)
+            continue
         ref_text = spk.get("reference_text", "") or ""
         voice_id = f"{job_dir.name}_{spk_id}"
         if ref_path.exists() and ref_text:

@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Utc;
 use redis::aio::MultiplexedConnection;
@@ -28,6 +29,7 @@ pub struct AppState {
     pub sqlite: Option<SqliteStore>,
     pub job_semaphore: Arc<Semaphore>,
     pub worker_rr: Arc<AtomicUsize>,
+    pub cancelled_jobs: Arc<RwLock<HashSet<String>>>,
 }
 
 impl AppState {
@@ -129,16 +131,34 @@ impl AppState {
         );
         let (events_tx, _) = broadcast::channel(128);
         let max_concurrent = config.max_concurrent_jobs.max(1);
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(1800))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             config,
             jobs: Arc::new(RwLock::new(jobs)),
-            http: reqwest::Client::new(),
+            http,
             events_tx,
             redis_conn,
             sqlite,
             job_semaphore: Arc::new(Semaphore::new(max_concurrent)),
             worker_rr: Arc::new(AtomicUsize::new(0)),
+            cancelled_jobs: Arc::new(RwLock::new(HashSet::new())),
         }
+    }
+
+    pub async fn mark_cancelled(&self, job_id: &str) {
+        self.cancelled_jobs.write().await.insert(job_id.to_string());
+    }
+
+    pub async fn clear_cancelled(&self, job_id: &str) {
+        self.cancelled_jobs.write().await.remove(job_id);
+    }
+
+    pub async fn is_cancelled(&self, job_id: &str) -> bool {
+        self.cancelled_jobs.read().await.contains(job_id)
     }
 
     pub fn next_worker_url(&self) -> &str {
@@ -221,6 +241,9 @@ impl AppState {
     where
         F: FnOnce(&mut DubbingJob),
     {
+        if self.is_cancelled(job_id).await {
+            return;
+        }
         let updated = {
             let mut jobs = self.jobs.write().await;
             if let Some(job) = jobs.get_mut(job_id) {
@@ -244,6 +267,9 @@ pub async fn run_analyze_pipeline(
     req: WorkerAnalyzeRequest,
     auto_render: bool,
 ) {
+    if state.is_cancelled(&job_id).await {
+        return;
+    }
     if state.job_semaphore.available_permits() == 0 {
         state
             .update_job(&job_id, |job| {
@@ -256,6 +282,10 @@ pub async fn run_analyze_pipeline(
     }
 
     let permit = state.job_semaphore.clone().acquire_owned().await.ok();
+    if state.is_cancelled(&job_id).await {
+        drop(permit);
+        return;
+    }
 
     state
         .update_job(&job_id, |job| {
@@ -377,6 +407,10 @@ pub async fn run_synthesize_pipeline(
 ) {
     let permit = state.job_semaphore.clone().acquire_owned().await.ok();
 
+    if state.is_cancelled(&job_id).await {
+        return;
+    }
+
     state
         .update_job(&job_id, |job| {
             job.status = JobStatus::Synthesizing;
@@ -391,6 +425,10 @@ pub async fn run_synthesize_pipeline(
 
     let res = state.http.post(&synth_url).json(&req).send().await;
     drop(permit);
+
+    if state.is_cancelled(&job_id).await {
+        return;
+    }
 
     match res {
         Ok(resp) if resp.status().is_success() => {

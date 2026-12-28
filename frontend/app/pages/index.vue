@@ -284,6 +284,61 @@ function onCookiesSelected(event: Event) {
   cookiesFile.value = input.files?.[0] ?? null
 }
 
+const cookiesStatus = ref<{ has_cookies: boolean; expires_in_secs: number | null; updated_at: string | null }>({
+  has_cookies: false,
+  expires_in_secs: null,
+  updated_at: null,
+})
+
+function extractError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object') {
+    const e = err as { data?: unknown; statusMessage?: unknown; message?: unknown }
+    if (typeof e.data === 'string' && e.data.trim()) return e.data
+    if (typeof e.statusMessage === 'string' && e.statusMessage.trim()) return e.statusMessage
+    if (typeof e.message === 'string' && e.message.trim()) return e.message
+  }
+  return fallback
+}
+
+async function fetchCookiesStatus() {
+  try {
+    cookiesStatus.value = await $fetch(`${config.public.apiBase}/api/cookies`)
+  } catch {
+    // ignore
+  }
+}
+
+async function deletePersistedCookies() {
+  try {
+    await $fetch(`${config.public.apiBase}/api/cookies`, { method: 'DELETE' })
+    cookiesStatus.value = { has_cookies: false, expires_in_secs: null, updated_at: null }
+  } catch (err: unknown) {
+    errorMsg.value = extractError(err, 'Impossible de supprimer les cookies.')
+  }
+}
+
+async function cancelJob(id: string) {
+  try {
+    await $fetch(`${config.public.apiBase}/api/jobs/${id}/cancel`, { method: 'POST' })
+    recentJobs.value = await $fetch<DubbingJob[]>(`${config.public.apiBase}/api/jobs`)
+  } catch (err: unknown) {
+    errorMsg.value = extractError(err, "Impossible d'annuler la tâche.")
+  }
+}
+
+async function retryJob(id: string) {
+  try {
+    await $fetch(`${config.public.apiBase}/api/jobs/${id}/retry`, { method: 'POST' })
+    await router.push(`/jobs/${id}`)
+  } catch (err: unknown) {
+    errorMsg.value = extractError(err, 'Impossible de relancer la tâche.')
+  }
+}
+
+onMounted(() => {
+  fetchCookiesStatus()
+})
+
 async function submitJob() {
   errorMsg.value = null
   if (sourceMode.value === 'url' && !sourceUrl.value.trim()) {
@@ -358,8 +413,7 @@ async function submitJob() {
 
     await router.push(`/jobs/${job.id}`)
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erreur lors de la création de la tâche.'
-    errorMsg.value = message
+    errorMsg.value = extractError(err, 'Erreur lors de la création de la tâche.')
   } finally {
     isSubmitting.value = false
   }
@@ -471,9 +525,26 @@ async function submitJob() {
 
         <!-- Optional YouTube cookies (Netscape format) -->
         <div class="space-y-1.5">
-          <label for="cookies_file" class="block text-sm font-medium text-gray-200">
-            Cookies YouTube (optionnel — fichier .txt au format Netscape)
-          </label>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="cookies_file" class="block text-sm font-medium text-gray-200">
+              Cookies YouTube (optionnel — fichier .txt au format Netscape)
+            </label>
+            <div v-if="cookiesStatus.has_cookies" class="flex items-center gap-2">
+              <UBadge color="success" variant="soft" size="xs">
+                Cookies actifs ({{ Math.ceil((cookiesStatus.expires_in_secs || 0) / 86400) }}j restants)
+              </UBadge>
+              <UButton
+                type="button"
+                variant="ghost"
+                color="error"
+                size="xs"
+                icon="i-lucide-trash-2"
+                @click="deletePersistedCookies"
+              >
+                Supprimer les cookies
+              </UButton>
+            </div>
+          </div>
           <input
             id="cookies_file"
             name="cookies"
@@ -820,6 +891,26 @@ async function submitJob() {
             <UBadge color="neutral" variant="subtle" size="xs">
               {{ item.status }} ({{ item.progress }}%)
             </UBadge>
+            <UButton
+              v-if="!['completed', 'failed', 'ready_for_review'].includes(item.status)"
+              type="button"
+              variant="ghost"
+              color="warning"
+              size="xs"
+              icon="i-lucide-square"
+              aria-label="Annuler le projet"
+              @click="cancelJob(item.id)"
+            />
+            <UButton
+              v-if="item.status === 'failed'"
+              type="button"
+              variant="ghost"
+              color="primary"
+              size="xs"
+              icon="i-lucide-rotate-ccw"
+              aria-label="Relancer le projet"
+              @click="retryJob(item.id)"
+            />
             <UButton
               type="button"
               variant="ghost"
