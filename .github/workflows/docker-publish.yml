@@ -39,9 +39,7 @@ jobs:
           for svc in frontend api worker; do
             img="${NAMESPACE}/ngom-${svc}"
             if docker manifest inspect "${img}:latest" >/dev/null 2>&1; then
-              docker pull "${img}:latest"
-              docker tag "${img}:latest" "${img}:rollback"
-              docker push "${img}:rollback"
+              docker buildx imagetools create -t "${img}:rollback" "${img}:latest"
               echo "Snapshotted ${img}:latest -> :rollback"
             else
               echo "No existing ${img}:latest to snapshot"
@@ -79,9 +77,8 @@ jobs:
           echo "Promotion failed — restoring :latest from :rollback..."
           for svc in frontend api worker; do
             img="${NAMESPACE}/ngom-${svc}"
-            if docker image inspect "${img}:rollback" >/dev/null 2>&1; then
-              docker tag "${img}:rollback" "${img}:latest"
-              docker push "${img}:latest"
+            if docker manifest inspect "${img}:rollback" >/dev/null 2>&1; then
+              docker buildx imagetools create -t "${img}:latest" "${img}:rollback"
               echo "Restored ${img}:latest"
             fi
           done
