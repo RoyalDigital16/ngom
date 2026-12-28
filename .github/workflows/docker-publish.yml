@@ -81,7 +81,17 @@ jobs:
                 -c "import app.main, neutts, kokoro_onnx, faster_whisper, demucs; print('WORKER_OK')"
               ;;
             api)
-              timeout 5 docker run --rm "${img}" || [ $? -eq 124 ]
+              cid=$(docker run -d -p 18080:8080 -e MEDIA_DIR=/tmp/media "${img}")
+              trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+              for i in $(seq 1 15); do
+                if curl -sf http://127.0.0.1:18080/health >/dev/null; then
+                  echo "API_OK"
+                  exit 0
+                fi
+                sleep 1
+              done
+              docker logs "$cid"
+              exit 1
               ;;
           esac
 
