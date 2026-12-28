@@ -52,7 +52,6 @@ def ingest_media(
             cmd = [sys.executable, "-m", "yt_dlp"]
         cmd += [
             "--no-playlist",
-            "--js-runtimes", "node",
             "--remote-components", "ejs:github",
             "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "--merge-output-format", "mp4",
@@ -65,6 +64,22 @@ def ingest_media(
         cmd.append(source_url)
         try:
             _run(cmd)
+        except RuntimeError as exc:
+            err_text = str(exc)
+            if cookies_path and (
+                "cookies are no longer valid" in err_text.lower()
+                or "sign in to confirm" in err_text.lower()
+            ):
+                try:
+                    Path(cookies_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise RuntimeError(
+                    "Les cookies YouTube ont expiré ou ont été révoqués par YouTube et ont été supprimés. "
+                    "Exportez de nouveaux cookies depuis une fenêtre de navigation privée (youtube.com/robots.txt) puis fermez-la. "
+                    f"Détail: {err_text}"
+                ) from exc
+            raise
         finally:
             # Only remove per-job cookie files; persisted (shared) cookies live 7 days.
             if cookies_path:
