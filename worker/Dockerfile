@@ -1,20 +1,14 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-# System dependencies: ffmpeg, espeak-ng (NeuTTS), rubberband (time-stretching), yt-dlp deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
-    ffmpeg \
-    espeak-ng \
-    libespeak-ng1 \
-    rubberband-cli \
     librubberband-dev \
     libsndfile1 \
     git \
-    curl \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
@@ -29,6 +23,30 @@ RUN CMAKE_BUILD_PARALLEL_LEVEL=4 pip install -r requirements.txt
 
 # Install NeuTTS (Neuphonic) for CPU voice cloning
 RUN pip install neutts
+
+
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# Runtime-only system dependencies (no build-essential, git, or -dev headers)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    ffmpeg \
+    espeak-ng \
+    libespeak-ng1 \
+    rubberband-cli \
+    libsndfile1 \
+    libgomp1 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=builder /usr/local/bin /usr/local/bin
 
 COPY app ./app
 COPY scripts/preload_models.py ./scripts/preload_models.py

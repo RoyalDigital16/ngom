@@ -9,7 +9,7 @@ RUN npm install
 COPY . .
 RUN npm run build
 
-FROM node:22-slim
+FROM node:22-alpine
 WORKDIR /app
 COPY --from=builder /app/.output ./.output
 
