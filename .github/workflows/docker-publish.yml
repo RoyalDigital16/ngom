@@ -20,11 +20,100 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 env:
   NAMESPACE: ${{ vars.DOCKER_HUB_NAMESPACE || 'devmaster2023' }}
 
 jobs:
-  build-and-publish:
+  build-service:
+    name: Build & Push ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [frontend, api, worker]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Snapshot current :latest as :rollback
+        run: |
+          img="${NAMESPACE}/ngom-${{ matrix.service }}"
+          if docker manifest inspect "${img}:latest" >/dev/null 2>&1; then
+            docker buildx imagetools create -t "${img}:rollback" "${img}:latest"
+            echo "Snapshotted ${img}:latest -> :rollback"
+          else
+            echo "No existing ${img}:latest to snapshot"
+          fi
+
+      - name: Build candidate image (with GHA layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          load: true
+          tags: ${{ env.NAMESPACE }}/ngom-${{ matrix.service }}:sha-${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Smoke test candidate image
+        run: |
+          img="${NAMESPACE}/ngom-${{ matrix.service }}:sha-${{ github.sha }}"
+          case "${{ matrix.service }}" in
+            frontend)
+              docker run --rm --entrypoint node "${img}" \
+                -e "const fs=require('fs'); if(!fs.existsSync('/app/.output/server/index.mjs')) process.exit(1);"
+              ;;
+            worker)
+              docker run --rm --entrypoint python3 "${img}" \
+                -c "import app.main, neutts, kokoro_onnx, faster_whisper, demucs; print('WORKER_OK')"
+              ;;
+            api)
+              timeout 5 docker run --rm "${img}" || [ $? -eq 124 ]
+              ;;
+          esac
+
+      - name: Promote and push :latest, :sha, and optional :version tags
+        id: promote
+        run: |
+          img="${NAMESPACE}/ngom-${{ matrix.service }}"
+          CANDIDATE="${img}:sha-${{ github.sha }}"
+          SHORT_SHA="sha-${GITHUB_SHA::7}"
+          docker tag "${CANDIDATE}" "${img}:${SHORT_SHA}"
+          docker tag "${CANDIDATE}" "${img}:latest"
+          docker push "${img}:${SHORT_SHA}"
+          docker push "${img}:latest"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_TAG="${GITHUB_REF_NAME#v}"
+            docker tag "${CANDIDATE}" "${img}:${VERSION_TAG}"
+            docker push "${img}:${VERSION_TAG}"
+          fi
+
+      - name: Rollback :latest from :rollback on failure
+        if: failure() && steps.promote.outcome == 'failure'
+        run: |
+          img="${NAMESPACE}/ngom-${{ matrix.service }}"
+          if docker manifest inspect "${img}:rollback" >/dev/null 2>&1; then
+            docker buildx imagetools create -t "${img}:latest" "${img}:rollback"
+            echo "Restored ${img}:latest"
+          fi
+
+  build-worker-full:
+    name: Build & Push worker:full
+    needs: [build-service]
+    if: inputs.build_full == true || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -39,71 +128,36 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Snapshot current :latest tags as :rollback
-        run: |
-          for svc in frontend api worker; do
-            img="${NAMESPACE}/ngom-${svc}"
-            if docker manifest inspect "${img}:latest" >/dev/null 2>&1; then
-              docker buildx imagetools create -t "${img}:rollback" "${img}:latest"
-              echo "Snapshotted ${img}:latest -> :rollback"
-            else
-              echo "No existing ${img}:latest to snapshot"
-            fi
-          done
-
-      - name: Build and smoke-test candidate images
-        run: |
-          SHA_TAG="sha-${GITHUB_SHA::7}"
-          docker build -t "${NAMESPACE}/ngom-frontend:${SHA_TAG}" ./frontend
-          docker build -t "${NAMESPACE}/ngom-api:${SHA_TAG}" ./api
-          docker build -t "${NAMESPACE}/ngom-worker:${SHA_TAG}" ./worker
-
-          # Smoke tests before promoting to :latest
-          docker run --rm --entrypoint node "${NAMESPACE}/ngom-frontend:${SHA_TAG}" \
-            -e "const fs=require('fs'); if(!fs.existsSync('/app/.output/server/index.mjs')) process.exit(1);"
-          docker run --rm --entrypoint python3 "${NAMESPACE}/ngom-worker:${SHA_TAG}" \
-            -c "import app.main, neutts, kokoro_onnx, faster_whisper, demucs; print('WORKER_OK')"
-          timeout 5 docker run --rm "${NAMESPACE}/ngom-api:${SHA_TAG}" || [ $? -eq 124 ]
-
-      - name: Promote and push :latest, :sha, and optional :version tags
-        id: promote
-        run: |
-          SHA_TAG="sha-${GITHUB_SHA::7}"
-          VERSION_TAG=""
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION_TAG="${GITHUB_REF_NAME#v}"
-          fi
-          for svc in frontend api worker; do
-            img="${NAMESPACE}/ngom-${svc}"
-            docker tag "${img}:${SHA_TAG}" "${img}:latest"
-            docker push "${img}:${SHA_TAG}"
-            docker push "${img}:latest"
-            if [ -n "${VERSION_TAG}" ]; then
-              docker tag "${img}:${SHA_TAG}" "${img}:${VERSION_TAG}"
-              docker push "${img}:${VERSION_TAG}"
-            fi
-          done
-
-      - name: Rollback :latest from :rollback on failure
-        if: failure() && steps.promote.outcome == 'failure'
-        run: |
-          echo "Promotion failed — restoring :latest from :rollback..."
-          for svc in frontend api worker; do
-            img="${NAMESPACE}/ngom-${svc}"
-            if docker manifest inspect "${img}:rollback" >/dev/null 2>&1; then
-              docker buildx imagetools create -t "${img}:latest" "${img}:rollback"
-              echo "Restored ${img}:latest"
-            fi
-          done
-
-      - name: Build and push ngom-worker:full (preloaded models, no Ollama)
-        if: inputs.build_full == true || startsWith(github.ref, 'refs/tags/v')
+      - name: Write HF token secret file
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: printf '%s' "${HF_TOKEN:-}" > /tmp/hf_token.txt
+
+      - name: Build ngom-worker:full (reusing worker GHA cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./worker
+          file: ./worker/Dockerfile
+          load: true
+          tags: ${{ env.NAMESPACE }}/ngom-worker:full
+          build-args: |
+            PRELOAD_MODELS=true
+          secrets: |
+            "hf_token=/tmp/hf_token.txt"
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker-full
+
+      - name: Clean up secret file & smoke test worker:full
+        if: always()
+        run: rm -f /tmp/hf_token.txt
+
+      - name: Smoke test worker:full
         run: |
-          docker build --secret id=hf_token,env=HF_TOKEN --build-arg PRELOAD_MODELS=true -t "${NAMESPACE}/ngom-worker:full" ./worker
           docker run --rm --entrypoint python3 "${NAMESPACE}/ngom-worker:full" \
             -c "import app.main; print('WORKER_FULL_OK')"
+
+      - name: Push worker:full and version tag
+        run: |
           docker push "${NAMESPACE}/ngom-worker:full"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION_TAG="${GITHUB_REF_NAME#v}"
@@ -111,10 +165,20 @@ jobs:
             docker push "${NAMESPACE}/ngom-worker:${VERSION_TAG}-full"
           fi
 
+  create-release:
+    name: Create GitHub Release
+    needs: [build-service, build-worker-full]
+    if: |
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-service.result == 'success' &&
+      (needs.build-worker-full.result == 'success' || needs.build-worker-full.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
       - name: Create GitHub Release for v* tag
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release create "${GITHUB_REF_NAME}" --title "Ngom ${GITHUB_REF_NAME}" --generate-notes

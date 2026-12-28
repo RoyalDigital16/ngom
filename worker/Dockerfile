@@ -19,7 +19,7 @@ RUN pip install --upgrade pip && \
     pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 
 COPY requirements.txt ./
-RUN CMAKE_BUILD_PARALLEL_LEVEL=4 pip install -r requirements.txt
+RUN CMAKE_BUILD_PARALLEL_LEVEL=4 pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r requirements.txt
 
 # Install NeuTTS (Neuphonic) for CPU voice cloning
 RUN pip install neutts
