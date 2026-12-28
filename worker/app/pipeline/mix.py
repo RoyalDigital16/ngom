@@ -238,7 +238,9 @@ def time_stretch_and_mix(
         ffmpeg_cmd.extend(["-c:v", "copy"])
 
     ffmpeg_cmd.extend([
+        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
         "-c:a", "aac",
+        "-movflags", "+faststart",
         "-map", "0:v:0",
         "-map", "1:a:0",
         "-shortest",
@@ -250,8 +252,36 @@ def time_stretch_and_mix(
         stderr=subprocess.DEVNULL,
         check=True,
     )
+    _validate_rendered_video(dubbed_video)
 
     return dubbed_video, mixed_wav, srt_path, segments
+
+
+def _validate_rendered_video(video_path: Path) -> None:
+    if not video_path.exists() or video_path.stat().st_size == 0:
+        raise RuntimeError(f"Rendered video missing or empty: {video_path}")
+    import shutil
+
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return
+    probe = subprocess.run(
+        [
+            ffprobe,
+            "-v", "error",
+            "-show_entries", "stream=codec_type",
+            "-of", "csv=p=0",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        raise RuntimeError(f"ffprobe validation failed: {probe.stderr.strip()}")
+    streams = {line.strip() for line in probe.stdout.splitlines() if line.strip()}
+    if "video" not in streams or "audio" not in streams:
+        raise RuntimeError(f"Rendered video missing required streams (found={sorted(streams)})")
 
 
 def _write_srt(srt_path: Path, segments: list[dict]) -> None:

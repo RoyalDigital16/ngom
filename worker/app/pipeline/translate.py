@@ -1,9 +1,59 @@
 import logging
+import time
 import httpx
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
+
+
+def _post_json_with_retry(
+    url: str,
+    payload: dict,
+    headers: dict[str, str] | None = None,
+    timeout: float = 60.0,
+    max_attempts: int = 4,
+) -> dict:
+    last_exc: Exception | None = None
+    with httpx.Client(timeout=timeout) as client:
+        for attempt in range(max_attempts):
+            try:
+                resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code in RETRYABLE_STATUS_CODES and attempt < max_attempts - 1:
+                    retry_after = resp.headers.get("Retry-After", "").strip()
+                    delay = min(3.0, 0.3 * (2 ** attempt))
+                    if retry_after.isdigit():
+                        delay = min(10.0, float(retry_after))
+                    logger.warning(
+                        "Translation HTTP %d from %s (attempt %d/%d); retrying in %.1fs",
+                        resp.status_code,
+                        url,
+                        attempt + 1,
+                        max_attempts,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                resp.raise_for_status()
+                return resp.json()
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt >= max_attempts - 1:
+                    raise
+                delay = min(3.0, 0.3 * (2 ** attempt))
+                logger.warning(
+                    "Translation network error (%s) on %s (attempt %d/%d); retrying in %.1fs",
+                    exc,
+                    url,
+                    attempt + 1,
+                    max_attempts,
+                    delay,
+                )
+                time.sleep(delay)
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Translation request failed without response")
 
 
 def translate_segments(
@@ -133,11 +183,8 @@ def _translate_openai_compatible(
             }
         ],
     }
-    with httpx.Client(timeout=60.0) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
-        return data["choices"][0]["message"]["content"]
+    data = _post_json_with_retry(url, payload=payload, headers=headers, timeout=60.0)
+    return data["choices"][0]["message"]["content"]
 
 
 def _translate_gemini(
@@ -160,11 +207,8 @@ def _translate_gemini(
         ],
         "generationConfig": {"temperature": 0.3},
     }
-    with httpx.Client(timeout=60.0) as client:
-        resp = client.post(url, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
-        return data["candidates"][0]["content"]["parts"][0]["text"]
+    data = _post_json_with_retry(url, payload=payload, timeout=60.0)
+    return data["candidates"][0]["content"]["parts"][0]["text"]
 
 
 def _translate_deepl(text: str, target_lang: str, api_key: str | None = None) -> str:
@@ -176,8 +220,5 @@ def _translate_deepl(text: str, target_lang: str, api_key: str | None = None) ->
         "target_lang": target_lang.upper(),
     }
     headers = {"Authorization": f"DeepL-Auth-Key {key}"}
-    with httpx.Client(timeout=30.0) as client:
-        resp = client.post(url, headers=headers, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
-        return data["translations"][0]["text"]
+    data = _post_json_with_retry(url, payload=payload, headers=headers, timeout=30.0)
+    return data["translations"][0]["text"]

@@ -93,6 +93,34 @@ impl AppState {
             None
         };
 
+        let mut recovered = 0usize;
+        for job in jobs.values_mut() {
+            if matches!(
+                job.status,
+                JobStatus::Queued
+                    | JobStatus::Ingesting
+                    | JobStatus::SeparatingAudio
+                    | JobStatus::Transcribing
+                    | JobStatus::Translating
+                    | JobStatus::Synthesizing
+                    | JobStatus::Mixing
+            ) {
+                job.status = JobStatus::Failed;
+                job.error = Some("Tâche interrompue par un redémarrage du serveur.".to_string());
+                job.current_step = "Interrompu (redémarrage)".to_string();
+                job.updated_at = Utc::now();
+                if let Some(ref store) = sqlite {
+                    if let Ok(json) = serde_json::to_string(job) {
+                        store.upsert_job(job, json).await;
+                    }
+                }
+                recovered += 1;
+            }
+        }
+        if recovered > 0 {
+            warn!("Marked {} interrupted in-flight job(s) as failed on startup", recovered);
+        }
+
         info!(
             "Loaded {} existing dubbing job(s); max_concurrent_jobs={}, workers={:?}",
             jobs.len(),

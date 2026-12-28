@@ -1,4 +1,6 @@
+import hashlib
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Optional
@@ -40,11 +42,13 @@ def _ensure_kokoro_files() -> tuple[Path, Path]:
     for url, dest in [(_KOKORO_MODEL_URL, model_path), (_KOKORO_VOICES_URL, voices_path)]:
         if not dest.exists():
             logger.info("Downloading Kokoro asset %s -> %s", url, dest)
+            tmp_dest = dest.with_suffix(dest.suffix + ".tmp")
             with httpx.stream("GET", url, follow_redirects=True, timeout=180.0) as resp:
                 resp.raise_for_status()
-                with open(dest, "wb") as f:
+                with open(tmp_dest, "wb") as f:
                     for chunk in resp.iter_bytes():
                         f.write(chunk)
+            os.replace(tmp_dest, dest)
     return model_path, voices_path
 
 
@@ -93,6 +97,14 @@ def synthesize_segments_with_kokoro(
             continue
 
         out_path = tts_dir / f"seg_{seg_id:04d}.wav"
+        sig_path = tts_dir / f"seg_{seg_id:04d}.sha256"
+        sig = hashlib.sha256(
+            f"kokoro|{selected_voice}|{lang_code}|{int(is_phonemes)}|{tts_input}".encode("utf-8")
+        ).hexdigest()
+        if out_path.exists() and sig_path.exists() and sig_path.read_text(encoding="utf-8") == sig:
+            output_paths.append(out_path)
+            continue
+
         if is_phonemes:
             samples, sr = kokoro.create(
                 tts_input, voice=selected_voice, speed=1.0, lang=lang_code, is_phonemes=True
@@ -102,6 +114,7 @@ def synthesize_segments_with_kokoro(
                 tts_input, voice=selected_voice, speed=1.0, lang=lang_code
             )
         sf.write(str(out_path), samples, sr)
+        sig_path.write_text(sig, encoding="utf-8")
         output_paths.append(out_path)
 
     return output_paths

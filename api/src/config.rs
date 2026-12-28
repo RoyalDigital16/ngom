@@ -10,6 +10,7 @@ pub struct AppConfig {
     pub max_concurrent_jobs: usize,
     pub redis_url: Option<String>,
     pub default_translation_provider: String,
+    pub allow_private_urls: bool,
 }
 
 impl AppConfig {
@@ -39,6 +40,9 @@ impl AppConfig {
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n > 0)
             .unwrap_or_else(|| worker_urls.len().max(1));
+        let allow_private_urls = env::var("ALLOW_PRIVATE_URLS")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
+            .unwrap_or(true);
         Self {
             port: env::var("PORT")
                 .ok()
@@ -51,6 +55,7 @@ impl AppConfig {
             redis_url: env::var("REDIS_URL").ok().filter(|s| !s.trim().is_empty()),
             default_translation_provider: env::var("TRANSLATION_PROVIDER")
                 .unwrap_or_else(|_| "local".to_string()),
+            allow_private_urls,
         }
     }
 }

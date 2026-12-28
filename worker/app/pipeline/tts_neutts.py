@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import re
 import threading
@@ -112,6 +113,14 @@ def synthesize_segments_with_neutts(
         has_voice = spk_id in voice_ready
         voice_id = f"{job_dir.name}_{spk_id}"
         lang_code = target_lang.lower().split("-")[0] if target_lang else "en"
+        repo_name = (neutts_model or settings.neutts_model).strip()
+        sig_path = tts_dir / f"seg_{seg_id:04d}.sha256"
+        sig = hashlib.sha256(
+            f"neutts|{repo_name}|{voice_id if has_voice else ''}|{lang_code}|{tts_text}".encode("utf-8")
+        ).hexdigest()
+        if out_path.exists() and sig_path.exists() and sig_path.read_text(encoding="utf-8") == sig:
+            output_paths.append(out_path)
+            continue
 
         audio_parts = []
         for chunk in chunks:
@@ -121,6 +130,7 @@ def synthesize_segments_with_neutts(
 
         combined = np.concatenate(audio_parts) if len(audio_parts) > 1 else audio_parts[0]
         sf.write(str(out_path), combined, engine.sample_rate)
+        sig_path.write_text(sig, encoding="utf-8")
         output_paths.append(out_path)
 
     return output_paths

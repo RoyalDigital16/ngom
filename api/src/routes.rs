@@ -251,6 +251,15 @@ pub async fn create_job(
         ));
     }
 
+    if let Some(ref u) = source_url {
+        validate_outbound_url(u, state.config.allow_private_urls)
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("source_url invalide: {}", e)))?;
+    }
+    if let Some(ref u) = llm_base_url {
+        validate_outbound_url(u, state.config.allow_private_urls)
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("llm_base_url invalide: {}", e)))?;
+    }
+
     let source_type = if video_path.is_some() {
         "upload".to_string()
     } else {
@@ -593,4 +602,60 @@ pub async fn save_settings(
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     }
     Ok(Json(payload))
+}
+
+fn validate_outbound_url(raw: &str, allow_private: bool) -> Result<(), String> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "le schéma doit être http:// ou https://".to_string())?;
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("hôte manquant".to_string());
+    }
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .trim_start_matches('[')
+            .split(']')
+            .next()
+            .unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    }
+    .trim()
+    .to_ascii_lowercase();
+
+    if host.is_empty() {
+        return Err("hôte vide".to_string());
+    }
+    if allow_private {
+        return Ok(());
+    }
+    if host == "localhost" || host.ends_with(".local") || host.ends_with(".internal") {
+        return Err("hôte privé/local interdit (ALLOW_PRIVATE_URLS=false)".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let forbidden = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+        if forbidden {
+            return Err("adresse IP privée/loopback interdite (ALLOW_PRIVATE_URLS=false)".to_string());
+        }
+    }
+    Ok(())
 }
