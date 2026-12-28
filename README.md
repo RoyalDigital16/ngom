@@ -4,9 +4,9 @@ Application web de traduction et de doublage vidéo avec clonage vocal, conçue 
 
 ## Architecture
 
-- **Frontend (`frontend/`)** : Nuxt 4 + Nuxt UI 4 (upload / URL YouTube, sous-titres optionnels, Studio d'édition des timecodes & voix).
-- **API & Orchestrateur (`api/`)** : Rust (`Axum`) — gestion des tâches, persistance **SQLite** (`<MEDIA_DIR>/ngom.db` pour sauvegardes faciles) + `job.json` (+ Redis optionnel), streaming des médias et orchestration.
-- **Worker IA CPU (`worker/`)** : Python (`FastAPI`) :
+- **Frontend (`frontend/`)** : Nuxt 4 + Nuxt UI 4 (upload / URL YouTube, sous-titres optionnels, Studio d'édition des timecodes & voix, `@sentry/nuxt` Issues & Logs).
+- **API & Orchestrateur (`api/`)** : Rust (`Axum`) — gestion des tâches, persistance **SQLite** (`<MEDIA_DIR>/ngom.db` pour sauvegardes faciles) + `job.json` (+ Redis optionnel), streaming des médias, orchestration et **Sentry** (`sentry` + `tracing` Logs & Issues).
+- **Worker IA CPU (`worker/`)** : Python (`FastAPI`) + **Sentry** (`sentry-sdk` FastAPI & `LoggingIntegration`) :
   - Ingestion vidéo & sous-titres : `yt-dlp` (avec support cookies Netscape `.txt`, `User-Agent` et runtime Node), `ffmpeg`, `pysrt`, `webvtt-py`
   - Séparation voix / musique : `Demucs` (`htdemucs`, CPU)
   - Transcription & Diarisation : `faster-whisper` (`int8` CPU, avec shim de compatibilité PyAV) + `pyannote.audio` (avec `HF_TOKEN` statique ou dynamique, sinon fallback acoustique sans token)

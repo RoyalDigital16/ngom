@@ -6,12 +6,16 @@ mod worker_client;
 
 use std::net::SocketAddr;
 
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::routing::{get, patch, post};
 use axum::Router;
+use sentry::integrations::tower::{NewSentryLayer, SentryHttpLayer};
+use sentry::integrations::tracing::{LogLayer, SpanLayer};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing::info;
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::AppConfig;
@@ -19,11 +23,21 @@ use crate::worker_client::AppState;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+    let config = AppConfig::from_env();
+
+    let mut sentry_opts = sentry::ClientOptions::new().traces_sample_rate(0.2);
+    sentry_opts.release = sentry::release_name!();
+    sentry_opts.environment = Some(config.sentry_environment.clone().into());
+    let _sentry_guard = sentry::init((config.sentry_dsn.clone(), sentry_opts));
+
+    let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::registry()
+        .with(env_filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(SpanLayer::new().with_filter(LevelFilter::INFO))
+        .with(LogLayer::new().with_filter(LevelFilter::INFO))
         .init();
 
-    let config = AppConfig::from_env();
     tokio::fs::create_dir_all(&config.media_dir).await?;
 
     let port = config.port;
@@ -58,6 +72,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
+        .layer(SentryHttpLayer::new().enable_transaction())
+        .layer(NewSentryLayer::<Request>::new_from_top())
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));

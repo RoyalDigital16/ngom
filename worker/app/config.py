@@ -41,5 +41,10 @@ class Settings:
     max_speedup_ratio: float = float(os.getenv("MAX_SPEEDUP_RATIO", "1.30"))
     ducking_db: float = float(os.getenv("DUCKING_DB", "-3.0"))
 
+    # Observability (Sentry Issues & Logs)
+    sentry_dsn: str = os.getenv("SENTRY_DSN", "").strip()
+    sentry_environment: str = os.getenv("SENTRY_ENVIRONMENT", "production").strip() or "production"
+    sentry_traces_sample_rate: float = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.2"))
+
 
 settings = Settings()

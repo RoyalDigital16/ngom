@@ -11,6 +11,8 @@ pub struct AppConfig {
     pub redis_url: Option<String>,
     pub default_translation_provider: String,
     pub allow_private_urls: bool,
+    pub sentry_dsn: Option<String>,
+    pub sentry_environment: String,
 }
 
 impl AppConfig {
@@ -56,6 +58,11 @@ impl AppConfig {
             default_translation_provider: env::var("TRANSLATION_PROVIDER")
                 .unwrap_or_else(|_| "local".to_string()),
             allow_private_urls,
+            sentry_dsn: env::var("SENTRY_DSN").ok().filter(|s| !s.trim().is_empty()),
+            sentry_environment: env::var("SENTRY_ENVIRONMENT")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "production".to_string()),
         }
     }
 }
